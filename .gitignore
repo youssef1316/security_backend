@@ -1,0 +1,22 @@
+# build output
+bin/
+obj/
+*.user
+.vs/
+.idea/
+.DS_Store
+TestResults/
+*.sql
+*.md
+/docs
+# secrets and local runtime data — never commit
+.env
+.env.*
+!.env.example
+*.pfx
+*.pem
+*.key
+appsettings.*.local.json
+keys/
+data/
+logs/

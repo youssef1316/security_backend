@@ -1,0 +1,5 @@
+@host = http://localhost:5080
+
+GET {{host}}/healthz
+
+###

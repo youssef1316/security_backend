@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Domain: entities + business rules. BCL only, plus Identity.Stores for IdentityUser<Guid>
+       (no EF dependency; the one accepted exception, see BACKEND_RULES.md §2). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Identity.Stores" />
+  </ItemGroup>
+</Project>

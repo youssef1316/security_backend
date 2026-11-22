@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SecureLearn.Application/SecureLearn.Application.csproj" />
+    <Project Path="src/SecureLearn.Domain/SecureLearn.Domain.csproj" />
+    <Project Path="src/SecureLearn.Infrastructure/SecureLearn.Infrastructure.csproj" />
+    <Project Path="src/SecureLearn.Web/SecureLearn.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SecureLearn.Application.Tests/SecureLearn.Application.Tests.csproj" />
+    <Project Path="tests/SecureLearn.ArchitectureTests/SecureLearn.ArchitectureTests.csproj" />
+    <Project Path="tests/SecureLearn.Domain.Tests/SecureLearn.Domain.Tests.csproj" />
+    <Project Path="tests/SecureLearn.Web.IntegrationTests/SecureLearn.Web.IntegrationTests.csproj" />
+  </Folder>
+</Solution>
