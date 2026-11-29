@@ -186,12 +186,8 @@ public sealed class EnrolmentService(
         return dto is null ? Result<EnrolmentDto>.Fail(EnrolmentNotFound()) : Result<EnrolmentDto>.Ok(dto);
     }
 
-    // Active, not deleted, holds the Student role and is not a system role holder (those have no academic access at all).
-    private static bool IsEnrollable(StudentTarget? target) =>
-        target is { IsActive: true }
-        && target.GlobalRoles.Contains(RoleNames.Student)
-        && !target.GlobalRoles.Contains(RoleNames.StudentsAdmin)
-        && !target.GlobalRoles.Contains(RoleNames.SystemAdmin);
+    // Active, not deleted, holds the Student role and is not a system role holder (the one rule lives in EnrolmentEligibility, shared with D109).
+    private static bool IsEnrollable(StudentTarget? target) => EnrolmentEligibility.IsEnrollable(target);
 
     private static Error OfferingNotFound() => Errors.NotFound("offering.not_found", "The offering was not found.");
 

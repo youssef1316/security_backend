@@ -59,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<IOfferingHandoverGateway, OfferingHandoverGateway>();
         services.AddScoped<IStaffAssignmentGateway, StaffAssignmentGateway>();
         services.AddScoped<IEnrolmentGateway, EnrolmentGateway>();
+        services.AddScoped<IAutoEnrolmentGateway, AutoEnrolmentGateway>();
         services.AddScoped<IReferenceDataGateway, ReferenceDataGateway>();
         services.AddScoped<IMaterialGateway, MaterialGateway>();
         services.AddScoped<IAssignmentGateway, AssignmentGateway>();

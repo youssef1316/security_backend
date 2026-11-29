@@ -66,7 +66,10 @@ public interface IAdminAccountGateway
     /// <summary>True when the user holds the global role right now.</summary>
     Task<bool> HoldsGlobalRoleAsync(Guid userId, string role, CancellationToken cancellationToken);
 
-    /// <summary>Adds the global role (or reinstates a revoked row). Tracked, not saved.</summary>
+    /// <summary>
+    /// Adds the global role (or reinstates a revoked row) and, when a role was really given, renews the user's security stamp
+    /// so the new role is picked up at the next stamp check instead of the next login (D106). Tracked, not saved.
+    /// </summary>
     Task<RoleAssignOutcome> AssignGlobalRoleAsync(Guid userId, string role, Guid assignedBy, CancellationToken cancellationToken);
 
     /// <summary>
@@ -76,6 +79,31 @@ public interface IAdminAccountGateway
     /// </summary>
     Task<Guid[]> RevokeCourseDirectorScopeRolesAsync(Guid userId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Ends every course-scope row of <paramref name="role"/> (e.g. Lecturer) that is valid now (<c>valid_until = now</c>, rows stay)
+    /// and returns the offering ids they covered. Called when the global marker is revoked (fail closed, like
+    /// <see cref="RevokeCourseDirectorScopeRolesAsync"/>). Tracked, not saved.
+    /// </summary>
+    Task<Guid[]> RevokeCourseScopeRolesAsync(Guid userId, string role, CancellationToken cancellationToken);
+
     /// <summary>Ends the global role now (<c>valid_until = now</c>, the row stays) and renews the security stamp. False when not held. Tracked, not saved.</summary>
     Task<bool> RevokeGlobalRoleAsync(Guid userId, string role, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// True when the user is <c>course_director_id</c> of any offering whose course is not deleted and whose end date is
+    /// <paramref name="today"/> or later (the offering must be handed over before the account can be deleted).
+    /// </summary>
+    Task<bool> DirectsActiveOfferingAsync(Guid userId, DateOnly today, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends EVERY role row of the user that has not ended yet (global and course-scope, <c>valid_until = now</c>, rows stay for
+    /// history) and returns what was ended, for the audit. Tracked, not saved.
+    /// </summary>
+    Task<IReadOnlyList<EndedRole>> RevokeAllRolesAsync(Guid userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Soft-deletes the account: <c>deleted_at = now</c>, inactive, security stamp renewed. Email and university id are
+    /// untouched and stay unique (they are never reused). Tracked, not saved.
+    /// </summary>
+    Task MarkDeletedAsync(Guid userId, CancellationToken cancellationToken);
 }

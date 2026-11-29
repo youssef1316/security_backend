@@ -3,6 +3,7 @@ using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
 using SecureLearn.Application.Features.Admin;
 using SecureLearn.Application.Features.Auth;
+using SecureLearn.Application.Features.Enrolments;
 using SecureLearn.Domain.Constants;
 
 namespace SecureLearn.Application.Tests.Features.Admin;
@@ -18,6 +19,9 @@ public sealed class StudentAccountServiceTests
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ICurrentUser _currentUser = Substitute.For<ICurrentUser>();
     private readonly IClock _clock = Substitute.For<IClock>();
+    private readonly IOfferingHandoverGateway _handover = Substitute.For<IOfferingHandoverGateway>();
+    private readonly IAutoEnrolmentGateway _autoGateway = Substitute.For<IAutoEnrolmentGateway>();
+    private readonly IEnrolmentGateway _enrolments = Substitute.For<IEnrolmentGateway>();
     private readonly Guid _actor = Guid.NewGuid();
     private readonly Guid _student = Guid.NewGuid();
     private readonly Guid _staff = Guid.NewGuid();
@@ -36,7 +40,10 @@ public sealed class StudentAccountServiceTests
         }
 
         _accounts.IsStudentAccountAsync(_student, Arg.Any<CancellationToken>()).Returns(true);
-        _users = new AdminUserService(_accounts, _sessions, _audit, _unitOfWork, _currentUser, _clock);
+        _users = new AdminUserService(
+            _accounts, _sessions, _audit, _unitOfWork, _currentUser, _clock,
+            new DirectorHandover(_accounts, _handover, _audit, _clock),
+            new DepartmentAutoEnrolment(_autoGateway, _handover, _enrolments, _audit, _clock));
     }
 
     // ---------- create ----------

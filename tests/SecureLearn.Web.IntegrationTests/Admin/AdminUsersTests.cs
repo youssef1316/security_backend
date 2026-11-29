@@ -227,11 +227,12 @@ public sealed class AdminUsersTests(TestDatabaseFixture database) : AdminTestBas
     }
 
     [DbFact]
-    public async Task Only_student_ta_or_lecturer_can_be_the_marker_role_at_creation()
+    public async Task Only_student_ta_lecturer_or_course_director_can_be_the_role_at_creation()
     {
         using var admin = (await NewAdminAsync()).Client;
 
-        foreach (var role in new[] { "CourseDirector", "StudentsAdmin", "SystemAdmin", "Nobody", "student", "" })
+        // CourseDirector is allowed since D106 (with a department, see AdminCreateDirectorTests); StudentsAdmin / SystemAdmin never.
+        foreach (var role in new[] { "StudentsAdmin", "SystemAdmin", "Nobody", "student", "" })
         {
             using var response = await admin.PostAsync("/api/admin/users", new { email = "r@example.edu", fullName = "R R", role });
             response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, role);

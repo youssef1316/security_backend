@@ -6,7 +6,7 @@ namespace SecureLearn.Web.IntegrationTests;
 // Design decision D1: CORS exists in Development only, for exact origins.
 public sealed class CorsTests
 {
-    private const string AllowedOrigin = "http://localhost:5173";
+    private const string AllowedOrigin = "https://localhost:5173";
     private const string EvilOrigin = "http://evil.example";
 
     [Fact]
@@ -99,8 +99,8 @@ public sealed class CorsTests
 
     [Theory]
     [InlineData("*")]
-    [InlineData("http://localhost:5173/")]
-    [InlineData("http://localhost:5173/path")]
+    [InlineData("https://localhost:5173/")]
+    [InlineData("https://localhost:5173/path")]
     [InlineData("not a url")]
     public void Startup_throws_in_Development_for_a_malformed_origin(string origin)
     {

@@ -111,6 +111,7 @@ internal static class PrivilegeMatrix
         new(Get, "/api/admin/users", MatrixBody.None, SystemAdminOnly),
         new(Post, "/api/admin/users", MatrixBody.Json, SystemAdminOnly),
         new(Patch, "/api/admin/users/{x}", MatrixBody.Json, SystemAdminOnly),
+        new(Delete, "/api/admin/users/{x}", MatrixBody.None, SystemAdminOnly),
         new(Post, "/api/admin/users/{x}/roles", MatrixBody.Json, SystemAdminOnly),
         new(Delete, "/api/admin/users/{x}/roles/{adminRole}", MatrixBody.None, SystemAdminOnly),
         new(Post, "/api/admin/users/{x}/temporary-password", MatrixBody.Json, SystemAdminOnly),

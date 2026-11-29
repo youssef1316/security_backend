@@ -22,6 +22,7 @@ public sealed class AdminAccessTests(TestDatabaseFixture database) : AdminTestBa
         (HttpMethod.Delete, $"/api/admin/users/{SomeUser}/roles/SystemAdmin", null),
         (HttpMethod.Post, $"/api/admin/users/{SomeUser}/sessions/revoke", new { }),
         (HttpMethod.Post, $"/api/admin/users/{SomeUser}/temporary-password", new { }),
+        (HttpMethod.Delete, $"/api/admin/users/{SomeUser}", null),
     ];
 
     [DbFact]

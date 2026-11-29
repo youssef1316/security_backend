@@ -5,19 +5,20 @@ using SecureLearn.Domain.Constants;
 namespace SecureLearn.Application.Features.Admin;
 
 /// <summary>
-/// System Admin use cases on global roles. Only CourseDirector, StudentsAdmin and SystemAdmin can be assigned or revoked
-/// here (<see cref="AdminRoles.Assignable"/>). The system must never end with zero active System Admins.
-/// <para>Assigning CourseDirector is also a handover (D103): the user joins the chosen department and takes over its
-/// active offerings, all in one transaction.</para>
+/// System Admin use cases on global roles. Only CourseDirector, Lecturer, StudentsAdmin and SystemAdmin can be assigned or
+/// revoked here (<see cref="AdminRoles.Assignable"/>). The system must never end with zero active System Admins.
+/// <para>Assigning CourseDirector is also a handover (D103, run by the shared <see cref="DirectorHandover"/>): the user joins
+/// the chosen department and takes over its active offerings, all in one transaction.</para>
+/// <para>Assigning a role renews the user's security stamp (the gateway does it), so the new role is picked up at the next
+/// stamp check; sessions are NOT revoked on a grant (D106).</para>
 /// </summary>
 public sealed class AdminRoleService(
     IAdminAccountGateway accounts,
-    IOfferingHandoverGateway handover,
+    DirectorHandover handover,
     ISessionGateway sessions,
     IAuditLogger audit,
     IUnitOfWork unitOfWork,
-    ICurrentUser currentUser,
-    IClock clock)
+    ICurrentUser currentUser)
 {
     public async Task<Result<AdminUserDto>> AssignAsync(Guid userId, AssignRoleRequest request, CancellationToken cancellationToken)
     {
@@ -41,14 +42,14 @@ public sealed class AdminRoleService(
         {
             if (request.DepartmentId is not { } requested || requested == Guid.Empty)
             {
-                return Result<AdminUserDto>.Fail(DepartmentError("department.required", "A department is required for the CourseDirector role.", "'Department Id' is required for the CourseDirector role."));
+                return Result<AdminUserDto>.Fail(DirectorHandover.DepartmentRequired());
             }
 
             departmentId = requested;
         }
         else if (request.DepartmentId is not null)
         {
-            return Result<AdminUserDto>.Fail(DepartmentError("department.not_allowed", "Only the CourseDirector role takes a department.", "'Department Id' must be empty unless the role is CourseDirector."));
+            return Result<AdminUserDto>.Fail(DepartmentNotAllowed());
         }
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -64,9 +65,9 @@ public sealed class AdminRoleService(
             return Result<AdminUserDto>.Fail(Errors.Conflict("user.inactive", "A deactivated account cannot be given a role. Reactivate it first."));
         }
 
-        if (isDirector && !await handover.DepartmentExistsAsync(departmentId, cancellationToken))
+        if (isDirector && await handover.CheckDepartmentAsync(departmentId, cancellationToken) is { } missingDepartment)
         {
-            return Result<AdminUserDto>.Fail(DepartmentError("department.not_found", "The department was not found.", "The department does not exist."));
+            return Result<AdminUserDto>.Fail(missingDepartment);
         }
 
         var before = await GlobalRolesAsync(userId, cancellationToken);
@@ -84,48 +85,16 @@ public sealed class AdminRoleService(
 
         if (isDirector)
         {
-            // D103 handover: "active" = the course is not deleted, belongs to the department and its end date is today or later.
-            var today = DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
-            var offerings = await handover.ListActiveOfferingsAsync(departmentId, today, cancellationToken);
-            var offeringIds = offerings.Select(o => o.OfferingId).ToArray();
-
-            if (offeringIds.Length > 0)
+            // D103 handover, shared with account creation: the user joins the department and takes over its active offerings.
+            var taken = await handover.RunAsync(userId, departmentId, state.DepartmentId, actorId, cancellationToken);
+            if (!taken.IsSuccess)
             {
-                // Same lock as staff assignment and enrolment (D59), then D44/D70: nobody may direct an offering they are
-                // a student of. One such offering refuses the whole assignment; nothing was saved yet, so nothing changes.
-                await handover.LockOfferingsAsync(offeringIds, cancellationToken);
-                if (await handover.HasLiveEnrolmentOnAnyAsync(userId, offeringIds, cancellationToken))
-                {
-                    return Result<AdminUserDto>.Fail(Errors.Conflict(
-                        "course_director.enrolled_student",
-                        "This person is enrolled as a student on an offering of this department and cannot also direct it."));
-                }
+                return Result<AdminUserDto>.Fail(taken.Error!);
             }
 
-            if (state.DepartmentId != departmentId)
-            {
-                await accounts.SetDepartmentAsync(userId, departmentId, cancellationToken);
-                audit.Add(new AuditEntry(
-                    AuditActions.UserUpdate, actorId, "user", userId.ToString(),
-                    new Dictionary<string, object?> { ["departmentId"] = departmentId },
-                    new Dictionary<string, object?> { ["departmentId"] = state.DepartmentId }));
-            }
-
-            foreach (var offering in offerings)
-            {
-                if (!await handover.HandOverAsync(offering.OfferingId, userId, actorId, cancellationToken))
-                {
-                    return Result<AdminUserDto>.Fail(Errors.NotFound("role.not_found", "The role was not found."));
-                }
-
-                offeringAudits.Add(new AuditEntry(
-                    AuditActions.OfferingDirectorChange, actorId, "offering", offering.OfferingId.ToString(),
-                    new Dictionary<string, object?> { ["courseDirectorId"] = userId, ["handoverDepartmentId"] = departmentId },
-                    new Dictionary<string, object?> { ["courseDirectorId"] = offering.CurrentDirectorId }));
-            }
-
+            offeringAudits.AddRange(taken.Value!.OfferingAudits);
             oldValues["handedOverOfferings"] = Array.Empty<string>();
-            newValues["handedOverOfferings"] = offeringIds.Select(id => id.ToString()).Order(StringComparer.Ordinal).ToArray();
+            newValues["handedOverOfferings"] = taken.Value.SortedOfferingIds();
         }
 
         audit.Add(new AuditEntry(AuditActions.RoleAssign, actorId, "user", userId.ToString(), newValues, oldValues));
@@ -210,6 +179,17 @@ public sealed class AdminRoleService(
             }
         }
 
+        // Same rule for the Lecturer marker: the offerings they lectured lose their link too (fail closed).
+        if (role == RoleNames.Lecturer)
+        {
+            var ended = await accounts.RevokeCourseScopeRolesAsync(userId, RoleNames.Lecturer, cancellationToken);
+            if (ended.Length > 0)
+            {
+                oldValues["lecturerOfferings"] = ended.Select(id => id.ToString()).Order(StringComparer.Ordinal).ToArray();
+                newValues["lecturerOfferings"] = Array.Empty<string>();
+            }
+        }
+
         audit.Add(new AuditEntry(AuditActions.RoleRevoke, actorId, "user", userId.ToString(), newValues, oldValues));
         if (revoked > 0)
         {
@@ -233,13 +213,13 @@ public sealed class AdminRoleService(
 
     private static Error NotAssignable() => Errors.Validation(
         "role.not_assignable",
-        "Only CourseDirector, StudentsAdmin and SystemAdmin can be assigned or revoked here.",
-        new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: CourseDirector, StudentsAdmin, SystemAdmin."] });
+        "Only CourseDirector, Lecturer, StudentsAdmin and SystemAdmin can be assigned or revoked here.",
+        new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: CourseDirector, Lecturer, StudentsAdmin, SystemAdmin."] });
 
-    // 400 on the "departmentId" field (the contract the front end relies on); not_found is a validation error too, like in the user routes.
-    private static Error DepartmentError(string code, string message, string fieldMessage) => Errors.Validation(
-        code, message,
-        new Dictionary<string, string[]>(StringComparer.Ordinal) { ["departmentId"] = [fieldMessage] });
+    // 400 on the "departmentId" field (the contract the front end relies on).
+    private static Error DepartmentNotAllowed() => Errors.Validation(
+        "department.not_allowed", "Only the CourseDirector role takes a department.",
+        new Dictionary<string, string[]>(StringComparer.Ordinal) { ["departmentId"] = ["'Department Id' must be empty unless the role is CourseDirector."] });
 
     private static Error UserNotFound() => Errors.NotFound("user.not_found", "The user was not found.");
 }

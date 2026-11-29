@@ -15,9 +15,6 @@ namespace SecureLearn.Infrastructure.Courses;
 /// </summary>
 internal sealed class EnrolmentGateway(AppDbContext db, IClock clock) : IEnrolmentGateway
 {
-    private static readonly string[] StaffRoleNames = [RoleNames.TA, RoleNames.Lecturer, RoleNames.CourseDirector];
-    private static readonly string[] SystemRoleNames = [RoleNames.StudentsAdmin, RoleNames.SystemAdmin];
-
     public Task LockOfferingMembershipAsync(Guid offeringId, CancellationToken cancellationToken) =>
         OfferingMembershipLock.AcquireAsync(db, offeringId, cancellationToken);
 
@@ -48,20 +45,8 @@ internal sealed class EnrolmentGateway(AppDbContext db, IClock clock) : IEnrolme
     {
         var now = clock.UtcNow;
 
-        // Active people holding a valid GLOBAL Student role and no Students Admin / System Admin role (the same people
-        // POST .../enrolments accepts). The soft-delete filter hides deleted accounts.
-        var query = db.Users.AsNoTracking().Where(u =>
-            u.IsActive
-            && db.UserRoles.Any(ur => ur.UserId == u.Id
-                                      && ur.ScopeType == ScopeType.Global
-                                      && ur.ValidFrom <= now
-                                      && (ur.ValidUntil == null || ur.ValidUntil > now)
-                                      && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == RoleNames.Student))
-            && !db.UserRoles.Any(ur => ur.UserId == u.Id
-                                       && ur.ScopeType == ScopeType.Global
-                                       && ur.ValidFrom <= now
-                                       && (ur.ValidUntil == null || ur.ValidUntil > now)
-                                       && db.Roles.Any(r => r.Id == ur.RoleId && SystemRoleNames.Contains(r.Name!))));
+        // The same people POST .../enrolments accepts (shared definition, also used by the D109 automatic enrolment).
+        var query = EnrolmentQueries.EnrollableStudents(db, now);
 
         if (!string.IsNullOrEmpty(search))
         {
@@ -107,19 +92,8 @@ internal sealed class EnrolmentGateway(AppDbContext db, IClock clock) : IEnrolme
             roles.Where(r => r is not null).Select(r => r!).ToHashSet(StringComparer.Ordinal));
     }
 
-    public Task<bool> HasStaffRoleAsync(Guid userId, Guid offeringId, CancellationToken cancellationToken)
-    {
-        var now = clock.UtcNow;
-        return (from userRole in db.UserRoles.AsNoTracking()
-                join role in db.Roles.AsNoTracking() on userRole.RoleId equals role.Id
-                where userRole.UserId == userId
-                      && userRole.ScopeType == ScopeType.Course
-                      && userRole.ScopeId == offeringId
-                      && StaffRoleNames.Contains(role.Name!)
-                      && userRole.ValidFrom <= now
-                      && (userRole.ValidUntil == null || userRole.ValidUntil > now)
-                select userRole.UserId).AnyAsync(cancellationToken);
-    }
+    public Task<bool> HasStaffRoleAsync(Guid userId, Guid offeringId, CancellationToken cancellationToken) =>
+        EnrolmentQueries.StaffRows(db, clock.UtcNow).AnyAsync(ur => ur.UserId == userId && ur.ScopeId == offeringId, cancellationToken);
 
     public Task<bool> EnrolmentExistsAsync(Guid studentId, Guid offeringId, CancellationToken cancellationToken) =>
         db.Enrolments.AsNoTracking().AnyAsync(e => e.StudentId == studentId && e.OfferingId == offeringId, cancellationToken);

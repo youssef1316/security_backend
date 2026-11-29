@@ -1,18 +1,23 @@
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
 using SecureLearn.Application.Features.Auth;
+using SecureLearn.Application.Features.Enrolments;
 using SecureLearn.Domain.Constants;
 using SecureLearn.Domain.Entities;
 
 namespace SecureLearn.Application.Features.Admin;
 
 /// <summary>
-/// System Admin use cases on accounts: list, create, patch (profile, deactivate / reactivate) and force-logout.
+/// System Admin use cases on accounts: list, create, patch (profile, deactivate / reactivate), force-logout and delete (soft).
 /// Every write runs inside one transaction and one SaveChanges together with its audit row (BACKEND_RULES section 4, 11).
 /// <para>The Students Admin gets the SAME use cases for STUDENT accounts only (D101): the <c>*StudentAccount*</c> methods
 /// below run the same code with <see cref="Scope.Students"/>, which (a) always gives the global Student marker at creation
 /// and (b) answers one and the same <c>404 student_account.not_found</c> for any target that is not a student account
 /// (unknown, deleted, staff, admin, or the caller), so the routes cannot be used to probe other accounts.</para>
+/// <para>Creating an account with <c>role = CourseDirector</c> (System Admin only, never the Students Admin) also runs the
+/// D103 handover through the shared <see cref="DirectorHandover"/>, in the same transaction.</para>
+/// <para>A student account that is created with a department, whose department changes, or that is reactivated is enrolled
+/// automatically in the department's active offerings by <see cref="DepartmentAutoEnrolment"/> (D109), in the same transaction.</para>
 /// </summary>
 public sealed class AdminUserService(
     IAdminAccountGateway accounts,
@@ -20,7 +25,9 @@ public sealed class AdminUserService(
     IAuditLogger audit,
     IUnitOfWork unitOfWork,
     ICurrentUser currentUser,
-    IClock clock)
+    IClock clock,
+    DirectorHandover handover,
+    DepartmentAutoEnrolment autoEnrolment)
 {
     /// <summary>Which accounts a use case may touch: any account (System Admin) or student accounts only (Students Admin).</summary>
     private enum Scope
@@ -54,36 +61,57 @@ public sealed class AdminUserService(
         ArgumentNullException.ThrowIfNull(request);
 
         var marker = string.IsNullOrWhiteSpace(request.Role) ? null : request.Role.Trim();
-        if (marker is not null && !AdminRoles.Markers.Contains(marker))
+        if (marker is not null && !AdminRoles.CreatableBySystemAdmin.Contains(marker))
         {
             // The validator already refuses this; kept as the rule's second line of defence.
             return Task.FromResult(Result<CreatedUserDto>.Fail(Errors.Validation(
                 "role.not_assignable", "That role cannot be given when an account is created.",
-                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: Student, TA, Lecturer."] })));
+                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: Student, TA, Lecturer, CourseDirector."] })));
         }
 
-        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, marker, cancellationToken);
+        // D103: a Course Director always belongs to a department (the handover is by department).
+        if (marker == RoleNames.CourseDirector && (request.DepartmentId is not { } department || department == Guid.Empty))
+        {
+            return Task.FromResult(Result<CreatedUserDto>.Fail(DirectorHandover.DepartmentRequired()));
+        }
+
+        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, marker, Scope.AnyAccount, cancellationToken);
     }
 
     /// <summary>Students Admin: creates a STUDENT account. The role is not part of the request; the server always gives the global Student marker.</summary>
     public Task<Result<CreatedUserDto>> CreateStudentAccountAsync(CreateStudentAccountRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, RoleNames.Student, cancellationToken);
+        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, RoleNames.Student, Scope.Students, cancellationToken);
     }
 
     private async Task<Result<CreatedUserDto>> CreateCoreAsync(
-        string? email, string? fullName, string? universityId, Guid? departmentId, string? marker, CancellationToken cancellationToken)
+        string? email, string? fullName, string? universityId, Guid? departmentId, string? marker, Scope scope, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } actorId)
         {
             return Result<CreatedUserDto>.Fail(Errors.Unauthorized());
         }
 
+        // The Students Admin route can only ever create a Student; the Course Director handover belongs to the System Admin.
+        if (scope == Scope.Students && marker != RoleNames.Student)
+        {
+            return Result<CreatedUserDto>.Fail(Errors.Validation(
+                "role.not_assignable", "That role cannot be given when an account is created.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be: Student."] }));
+        }
+
+        var isDirector = marker == RoleNames.CourseDirector;
         var expiresAt = clock.UtcNow + TemporaryPasswordPolicy.Lifetime;
         var account = new NewAccount(email!.Trim(), fullName!.Trim(), universityId?.Trim(), departmentId, marker);
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        // Before anything is created: a department that does not exist (or is deleted) is the same 400 as on the role route.
+        if (isDirector && await handover.CheckDepartmentAsync(departmentId!.Value, cancellationToken) is { } missingDepartment)
+        {
+            return Result<CreatedUserDto>.Fail(missingDepartment);
+        }
 
         var created = await accounts.CreateAsync(account, actorId, expiresAt, cancellationToken);
         if (!created.IsSuccess)
@@ -95,19 +123,47 @@ public sealed class AdminUserService(
 
         // The temporary password is deliberately NOT part of the audit entry (and the audit redactor would drop any
         // field with "password" in its name anyway).
-        audit.Add(new AuditEntry(
-            AuditActions.UserCreate, actorId, "user", userId.ToString(),
-            new Dictionary<string, object?>
+        var newValues = new Dictionary<string, object?>
+        {
+            ["email"] = account.Email,
+            ["fullName"] = account.FullName,
+            ["universityId"] = account.UniversityId,
+            ["departmentId"] = account.DepartmentId,
+            ["isActive"] = true,
+            ["globalRoles"] = marker is null ? Array.Empty<string>() : new[] { marker },
+            ["mustChange"] = true,
+            ["expiresAt"] = expiresAt,
+        };
+
+        // D103 handover, shared with the role route: the new director takes over the department's active offerings. The new
+        // account already has the department as its profile department, so only the offerings change (and are audited).
+        IReadOnlyList<AuditEntry> offeringAudits = [];
+        if (isDirector)
+        {
+            var taken = await handover.RunAsync(userId, departmentId!.Value, departmentId, actorId, cancellationToken);
+            if (!taken.IsSuccess)
             {
-                ["email"] = account.Email,
-                ["fullName"] = account.FullName,
-                ["universityId"] = account.UniversityId,
-                ["departmentId"] = account.DepartmentId,
-                ["isActive"] = true,
-                ["globalRoles"] = marker is null ? Array.Empty<string>() : new[] { marker },
-                ["mustChange"] = true,
-                ["expiresAt"] = expiresAt,
-            }));
+                return Result<CreatedUserDto>.Fail(taken.Error!);
+            }
+
+            offeringAudits = taken.Value!.OfferingAudits;
+            newValues["handedOverOfferings"] = taken.Value.SortedOfferingIds();
+        }
+
+        audit.Add(new AuditEntry(AuditActions.UserCreate, actorId, "user", userId.ToString(), newValues));
+        foreach (var entry in offeringAudits)
+        {
+            audit.Add(entry);
+        }
+
+        // D109: a new student with a department joins that department's active offerings. The role row is not saved yet, so the
+        // student role is passed as known. A Students Admin account creation takes this path too (marker is always Student there).
+        if (marker == RoleNames.Student && departmentId is { } studentDepartment && studentDepartment != Guid.Empty)
+        {
+            await autoEnrolment.EnrolStudentIntoDepartmentAsync(
+                userId, studentDepartment, isActive: true, studentRoleKnown: true, actorId, cancellationToken);
+        }
+
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
@@ -162,6 +218,17 @@ public sealed class AdminUserService(
             {
                 return Result<AdminUserDto>.Fail(failure);
             }
+        }
+
+        // D109: a changed department or a reactivation (both can come in one patch) enrols a STUDENT into the department's
+        // active offerings. The values are the ones after this patch (not saved yet). Old enrolments are never touched.
+        var nowActive = request.IsActive ?? state.IsActive;
+        var reactivated = nowActive && !state.IsActive;
+        var departmentChanged = departmentId != state.DepartmentId;
+        if (departmentId is { } newDepartment && (reactivated || departmentChanged))
+        {
+            await autoEnrolment.EnrolStudentIntoDepartmentAsync(
+                userId, newDepartment, nowActive, studentRoleKnown: false, actorId, cancellationToken);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -260,6 +327,80 @@ public sealed class AdminUserService(
 
         return Result<SessionsRevokedDto>.Ok(new SessionsRevokedDto(count));
     }
+
+    /// <summary>
+    /// System Admin deletes an account (soft delete, D107). Refused (409) for the caller's own account, for the last active
+    /// System Admin and for a Course Director who still directs an offering that has not ended (hand it over first). Then,
+    /// in one transaction: the account is marked deleted, every role row ends, every session is revoked and the security
+    /// stamp is renewed. Email and university id are NOT changed, so they stay taken. Grades, submissions and audit rows stay.
+    /// </summary>
+    public async Task<Result> DeleteAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } actorId)
+        {
+            return Result.Fail(Errors.Unauthorized());
+        }
+
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        var state = await accounts.FindAsync(userId, cancellationToken);
+        if (state is null)
+        {
+            return Result.Fail(NotFound(Scope.AnyAccount));
+        }
+
+        if (userId == actorId)
+        {
+            return Result.Fail(Errors.Conflict("user.delete_self", "You cannot delete your own account."));
+        }
+
+        // Serialise with every other "last System Admin" decision (revoke, deactivate, another delete).
+        await accounts.LockSystemAdminChangesAsync(cancellationToken);
+        if (state.IsActive
+            && await accounts.HoldsGlobalRoleAsync(userId, RoleNames.SystemAdmin, cancellationToken)
+            && await accounts.CountActiveSystemAdminsAsync(userId, cancellationToken) == 0)
+        {
+            return Result.Fail(Errors.Conflict("role.last_system_admin", "The system must keep at least one active System Admin."));
+        }
+
+        // "Active" = the offering's course is not deleted and its end date is today or later (the same meaning as the D103 handover).
+        var today = DateOnly.FromDateTime(clock.UtcNow.UtcDateTime);
+        if (await accounts.DirectsActiveOfferingAsync(userId, today, cancellationToken))
+        {
+            return Result.Fail(Errors.Conflict(
+                "user.directs_active_offerings",
+                "This person still directs an active offering. Hand it over to another Course Director first."));
+        }
+
+        var ended = await accounts.RevokeAllRolesAsync(userId, cancellationToken);
+        await accounts.MarkDeletedAsync(userId, cancellationToken); // also renews the security stamp
+        var revoked = await sessions.RevokeAllExceptAsync(userId, null, cancellationToken);
+
+        // No email or name in the audit row (the entity id is enough, and the account's personal data stays out of the log).
+        audit.Add(new AuditEntry(
+            AuditActions.UserDelete, actorId, "user", userId.ToString(),
+            new Dictionary<string, object?> { ["isActive"] = false, ["deleted"] = true, ["roles"] = Array.Empty<string>() },
+            new Dictionary<string, object?>
+            {
+                ["isActive"] = state.IsActive,
+                ["deleted"] = false,
+                ["roles"] = ended.Select(DescribeRole).Order(StringComparer.Ordinal).ToArray(),
+            }));
+        if (revoked > 0)
+        {
+            audit.Add(new AuditEntry(
+                AuditActions.SessionRevoke, actorId, "user", userId.ToString(),
+                new Dictionary<string, object?> { ["reason"] = "user_deleted", ["count"] = revoked }));
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Result.Ok();
+    }
+
+    // "TA@<offering id>" for a course-scope row, "SystemAdmin" for a global one.
+    private static string DescribeRole(EndedRole role) =>
+        role.OfferingId is { } offeringId ? $"{role.Role}@{offeringId}" : role.Role;
 
     // The target of a write: any existing account for the System Admin; for the Students Admin only a student account that
     // is not the caller. Anything else is "not found" (null), so the answer never tells a staff account from a missing one.

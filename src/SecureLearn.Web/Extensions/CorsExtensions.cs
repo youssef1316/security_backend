@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Cors.Infrastructure;
 namespace SecureLearn.Web.Extensions;
 
 /// <summary>
-/// Development-only CORS (design decision D1). The Flutter dev server (http://localhost:5173) calls the API
+/// Development-only CORS (design decision D1). The Flutter dev server (https://localhost:5173) calls the API
 /// (http://localhost:5080) from another origin. Production is same-origin and must have NO CORS at all, so:
 /// the policy is registered only in Development, and the app refuses to start anywhere else if
 /// <c>Cors:DevOrigins</c> is set.
@@ -82,7 +82,7 @@ internal static class CorsExtensions
         if (!valid)
         {
             throw new InvalidOperationException(
-                $"'{ConfigKey}' contains an invalid origin. Use exact origins like http://localhost:5173 (no wildcard, path or trailing slash).");
+                $"'{ConfigKey}' contains an invalid origin. Use exact origins like https://localhost:5173 (no wildcard, path or trailing slash).");
         }
     }
 }

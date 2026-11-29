@@ -18,7 +18,8 @@ namespace SecureLearn.Infrastructure.Seed;
 /// Course Director, Students Admin; the System Admin is the bootstrap account, never a second one) and one sample course
 /// with one offering, staffed and with one enrolled student, one assignment, one visible material and one announcement.
 /// <list type="bullet">
-/// <item>Development ONLY, and only when seeding is on (the caller checks <c>Seeding:RunAtStartup</c>, D28).</item>
+/// <item>Development ONLY, and only when seeding is on (the caller checks <c>Seeding:RunAtStartup</c>, D28) AND the flag
+/// <c>Seeding:DemoAccounts</c> is true (D108; a missing value means false, so a fresh checkout creates no demo accounts).</item>
 /// <item>Every account gets the password from the user-secret <c>Seeding:DemoPassword</c> (there is NO default value anywhere).
 /// Missing secret: a warning and nothing is created. The password is checked against every password rule BEFORE anything is
 /// created; a failure logs the rule CODES only. It is never logged.</item>
@@ -39,6 +40,7 @@ internal sealed class DemoDataSeeder(
     ILogger<DemoDataSeeder> logger)
 {
     public const string PasswordSetting = "Seeding:DemoPassword";
+    public const string EnabledSetting = "Seeding:DemoAccounts";
     public const string CourseCode = "DEMO101";
     public const string DepartmentCode = "CS";
     public const string Term = Domain.Common.Semester.Semester1;
@@ -70,6 +72,12 @@ internal sealed class DemoDataSeeder(
         if (!environment.IsDevelopment())
         {
             return; // demo accounts must never exist outside a developer machine
+        }
+
+        // D108: off unless asked for. A missing or non-boolean value means off (TryParse, so a typo cannot crash startup).
+        if (!bool.TryParse(configuration[EnabledSetting], out var enabled) || !enabled)
+        {
+            return;
         }
 
         var password = configuration[PasswordSetting];

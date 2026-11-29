@@ -42,6 +42,37 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task Login_returns_the_profile_department_loaded_by_id()
+    {
+        var departmentId = Guid.NewGuid();
+        _accounts.FindByEmailAsync("sam@example.edu", Arg.Any<CancellationToken>()).Returns(Active);
+        _accounts.CheckPasswordAsync(Active.Id, "pw", Arg.Any<CancellationToken>()).Returns(PasswordCheck.Succeeded);
+        // Only FindByIdAsync fills the department (FindByEmailAsync does not).
+        _accounts.FindByIdAsync(Active.Id, Arg.Any<CancellationToken>()).Returns(Active with { DepartmentId = departmentId, DepartmentName = "Computing" });
+
+        var result = await _service.LoginAsync(new LoginRequest("sam@example.edu", "pw"), CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value!.DepartmentId.ShouldBe(departmentId);
+        result.Value.DepartmentName.ShouldBe("Computing");
+        result.Value.Email.ShouldBe("sam@example.edu");
+        result.Value.Roles.Single().Role.ShouldBe(RoleNames.Student);
+    }
+
+    [Fact]
+    public async Task Login_of_an_account_without_a_department_returns_null_department_fields()
+    {
+        _accounts.FindByEmailAsync("sam@example.edu", Arg.Any<CancellationToken>()).Returns(Active);
+        _accounts.CheckPasswordAsync(Active.Id, "pw", Arg.Any<CancellationToken>()).Returns(PasswordCheck.Succeeded);
+        _accounts.FindByIdAsync(Active.Id, Arg.Any<CancellationToken>()).Returns(Active);
+
+        var result = await _service.LoginAsync(new LoginRequest("sam@example.edu", "pw"), CancellationToken.None);
+
+        result.Value!.DepartmentId.ShouldBeNull();
+        result.Value.DepartmentName.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Unknown_user_burns_a_dummy_hash_records_the_attempt_and_returns_the_generic_error()
     {
         _accounts.FindByEmailAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((AccountInfo?)null);

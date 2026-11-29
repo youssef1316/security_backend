@@ -43,6 +43,7 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
         ["Bootstrap:AdminEmail"] = BootstrapEmail,
         ["Bootstrap:AdminInitialPassword"] = BootstrapPassword,
         ["Seeding:DemoPassword"] = DemoPassword,
+        ["Seeding:DemoAccounts"] = "true", // D108: the demo accounts are off by default
         ["Uploads:RootPath"] = UploadRoot,
     };
 
@@ -180,6 +181,25 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
     }
 
     [DbFact]
+    public async Task Without_the_DemoAccounts_flag_or_with_it_off_nothing_is_created_even_in_Development()
+    {
+        // D108: the demo accounts are opt-in. A missing flag, false and a non-boolean value all mean "off".
+        await RunReferenceSeederAsync();
+        // Compared before / after (not with 0): the shared database may already hold rows (D25).
+        var usersBefore = await QueryAsync(db => db.Users.CountAsync());
+        var coursesBefore = await QueryAsync(db => db.Courses.IgnoreQueryFilters().CountAsync());
+        foreach (var flag in new string?[] { null, "false", "no" })
+        {
+            var logger = new ListLogger();
+            await RunDemoSeederAsync("Development", DemoPassword, logger, flag);
+
+            (await QueryAsync(db => db.Users.CountAsync())).ShouldBe(usersBefore, flag);
+            (await QueryAsync(db => db.Courses.IgnoreQueryFilters().CountAsync())).ShouldBe(coursesBefore, flag);
+            logger.Messages.ShouldBeEmpty(); // not even the "secret missing" warning: the seeder stops at the flag
+        }
+    }
+
+    [DbFact]
     public async Task Outside_Development_nothing_is_created()
     {
         await RunReferenceSeederAsync();
@@ -311,12 +331,12 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
         await scope.ServiceProvider.GetRequiredService<DemoReferenceDataSeeder>().SeedAsync(CancellationToken.None);
     }
 
-    private async Task RunDemoSeederAsync(string environment, string? password, ListLogger logger)
+    private async Task RunDemoSeederAsync(string environment, string? password, ListLogger logger, string? demoAccounts = "true")
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Seeding:DemoPassword"] = password })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Seeding:DemoPassword"] = password, ["Seeding:DemoAccounts"] = demoAccounts })
             .Build();
         var seeder = new DemoDataSeeder(
             sp.GetRequiredService<UserManager<User>>(),

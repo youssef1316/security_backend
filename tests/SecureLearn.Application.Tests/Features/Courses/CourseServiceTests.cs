@@ -2,6 +2,7 @@ using NSubstitute;
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
 using SecureLearn.Application.Features.Courses;
+using SecureLearn.Application.Features.Enrolments;
 using SecureLearn.Domain.Constants;
 using SecureLearn.Domain.Entities;
 
@@ -14,6 +15,11 @@ public sealed class CourseServiceTests
     private readonly IAuditLogger _audit = Substitute.For<IAuditLogger>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ICurrentUser _currentUser = Substitute.For<ICurrentUser>();
+    private readonly IAutoEnrolmentGateway _autoGateway = Substitute.For<IAutoEnrolmentGateway>();
+    private readonly IOfferingHandoverGateway _handover = Substitute.For<IOfferingHandoverGateway>();
+    private readonly IEnrolmentGateway _enrolments = Substitute.For<IEnrolmentGateway>();
+    private readonly IUnitOfWorkTransaction _transaction = Substitute.For<IUnitOfWorkTransaction>();
+    private readonly IClock _clock = Substitute.For<IClock>();
     private readonly Guid _director = Guid.NewGuid();
     private readonly Guid _department = Guid.NewGuid();
     private readonly CourseService _service;
@@ -26,7 +32,11 @@ public sealed class CourseServiceTests
         _gateway.DepartmentExistsAsync(_department, Arg.Any<CancellationToken>()).Returns(true);
         _gateway.AddOfferingDirectorRoleAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
         _unitOfWork.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(true);
-        _service = new CourseService(_gateway, _audit, _unitOfWork, _currentUser);
+        _clock.UtcNow.Returns(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+        _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
+        _service = new CourseService(
+            _gateway, _audit, _unitOfWork, _currentUser,
+            new DepartmentAutoEnrolment(_autoGateway, _handover, _enrolments, _audit, _clock));
     }
 
     private CreateCourseRequest Request(string code = "cs101") => new(code, "Intro", 10, null, null);

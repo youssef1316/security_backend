@@ -15,15 +15,16 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
 
     [DbTheory]
     [InlineData(RoleNames.CourseDirector)]
+    [InlineData(RoleNames.Lecturer)]
     [InlineData(RoleNames.StudentsAdmin)]
     [InlineData(RoleNames.SystemAdmin)]
-    public async Task A_system_admin_can_assign_course_director_students_admin_and_system_admin(string role)
+    public async Task A_system_admin_can_assign_course_director_lecturer_students_admin_and_system_admin(string role)
     {
         var (admin, adminId) = await NewAdminAsync();
         using var _ = admin;
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One", true, RoleNames.Student);
 
-        // D103: the CourseDirector role needs a department; the other two take none.
+        // D103: the CourseDirector role needs a department; the others take none.
         var departmentId = await SeedDepartmentAsync();
         object body = role == RoleNames.CourseDirector ? new { role, departmentId } : new { role };
         using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", body);
@@ -65,12 +66,12 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
     }
 
     [DbFact]
-    public async Task A_system_admin_cannot_assign_ta_lecturer_student_or_unknown_roles()
+    public async Task A_system_admin_cannot_assign_ta_student_or_unknown_roles()
     {
         using var admin = (await NewAdminAsync()).Client;
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One");
 
-        foreach (var role in new string?[] { "TA", "Lecturer", "Student", "Wizard", "systemadmin", "", null })
+        foreach (var role in new string?[] { "TA", "Student", "Wizard", "systemadmin", "", null })
         {
             var row = $"role={role ?? "null"}";
             using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role });
@@ -137,7 +138,7 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
     }
 
     [DbFact]
-    public async Task Revoking_a_role_the_user_does_not_hold_is_404_and_revoking_ta_lecturer_or_student_is_400()
+    public async Task Revoking_a_role_the_user_does_not_hold_is_404_and_revoking_ta_or_student_is_400()
     {
         using var admin = (await NewAdminAsync()).Client;
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One", true, RoleNames.Lecturer);
@@ -145,13 +146,13 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
         using var notHeld = await admin.DeleteAsync($"/api/admin/users/{memberId}/roles/StudentsAdmin");
         notHeld.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-        foreach (var role in new[] { "TA", "Lecturer", "Student", "Wizard" })
+        foreach (var role in new[] { "TA", "Student", "Wizard" })
         {
             using var response = await admin.DeleteAsync($"/api/admin/users/{memberId}/roles/{role}");
             response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, role);
         }
 
-        // The Lecturer marker is untouched.
+        // The Lecturer marker is untouched (Lecturer itself IS revocable since D106: see AdminLecturerRoleTests).
         (await QueryAsync(db => db.UserRoles.AsNoTracking().SingleAsync(r => r.UserId == memberId))).ValidUntil.ShouldBeNull();
     }
 

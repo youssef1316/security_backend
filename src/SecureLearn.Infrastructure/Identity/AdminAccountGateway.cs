@@ -264,15 +264,19 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
         if (existing is null)
         {
             db.UserRoles.Add(UserRole.Global(userId, roleId.Value, assignedBy, now));
-            return RoleAssignOutcome.Assigned;
         }
-
-        if (existing.IsValidAt(now))
+        else if (existing.IsValidAt(now))
         {
             return RoleAssignOutcome.AlreadyHeld;
         }
+        else
+        {
+            existing.Reinstate(assignedBy, now);
+        }
 
-        existing.Reinstate(assignedBy, now);
+        // A role given must take effect without waiting for the next login (D106). Sessions are NOT revoked on a grant.
+        var user = await db.Users.FirstAsync(u => u.Id == userId, cancellationToken);
+        user.SecurityStamp = Guid.NewGuid().ToString();
         return RoleAssignOutcome.Assigned;
     }
 
@@ -298,18 +302,21 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
         return true;
     }
 
-    public async Task<Guid[]> RevokeCourseDirectorScopeRolesAsync(Guid userId, CancellationToken cancellationToken)
+    public Task<Guid[]> RevokeCourseDirectorScopeRolesAsync(Guid userId, CancellationToken cancellationToken) =>
+        RevokeCourseScopeRolesAsync(userId, RoleNames.CourseDirector, cancellationToken);
+
+    public async Task<Guid[]> RevokeCourseScopeRolesAsync(Guid userId, string role, CancellationToken cancellationToken)
     {
         var now = clock.UtcNow;
-        var directorRoleId = await db.Roles.Where(r => r.Name == RoleNames.CourseDirector)
+        var roleId = await db.Roles.Where(r => r.Name == role)
             .Select(r => (Guid?)r.Id).FirstOrDefaultAsync(cancellationToken);
-        if (directorRoleId is null)
+        if (roleId is null)
         {
             return [];
         }
 
         var rows = await db.UserRoles
-            .Where(ur => ur.UserId == userId && ur.RoleId == directorRoleId && ur.ScopeType == ScopeType.Course
+            .Where(ur => ur.UserId == userId && ur.RoleId == roleId && ur.ScopeType == ScopeType.Course
                          && ur.ValidFrom <= now && (ur.ValidUntil == null || ur.ValidUntil > now))
             .ToListAsync(cancellationToken);
         foreach (var row in rows)
@@ -318,6 +325,46 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
         }
 
         return rows.Select(r => r.ScopeId).ToArray();
+    }
+
+    public async Task<bool> DirectsActiveOfferingAsync(Guid userId, DateOnly today, CancellationToken cancellationToken) =>
+        await (
+                // The join on courses applies the course soft-delete filter: an offering of a deleted course does not count.
+                from offering in db.CourseOfferings.AsNoTracking()
+                join course in db.Courses.AsNoTracking() on offering.CourseId equals course.Id
+                where offering.CourseDirectorId == userId && offering.EndDate >= today
+                select offering.Id)
+            .AnyAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<EndedRole>> RevokeAllRolesAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+
+        // Every row that has not ended yet, including one that starts in the future (it must not come alive later).
+        var rows = await (
+                from userRole in db.UserRoles
+                join role in db.Roles on userRole.RoleId equals role.Id
+                where userRole.UserId == userId && (userRole.ValidUntil == null || userRole.ValidUntil > now)
+                select new { Row = userRole, role.Name })
+            .ToListAsync(cancellationToken);
+
+        var ended = new List<EndedRole>(rows.Count);
+        foreach (var item in rows)
+        {
+            item.Row.Revoke(now); // valid_until = now; the row stays for history
+            ended.Add(item.Row.ScopeType == ScopeType.Global
+                ? new EndedRole(item.Name!, "global", null)
+                : new EndedRole(item.Name!, "course", item.Row.ScopeId));
+        }
+
+        return ended;
+    }
+
+    public async Task MarkDeletedAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.FirstAsync(u => u.Id == userId, cancellationToken);
+        user.MarkDeleted(clock.UtcNow); // deleted_at = now and inactive; email and university id are left as they are
+        user.SecurityStamp = Guid.NewGuid().ToString(); // every cookie still around fails its next security check
     }
 
     private static System.Linq.Expressions.Expression<Func<User, UserRow>> Projection =>

@@ -29,6 +29,11 @@ public sealed class AdminUsersController(AdminUserService users, AdminRoleServic
     public async Task<IActionResult> Update(Guid id, UpdateUserRequest request, CancellationToken cancellationToken) =>
         (await users.UpdateAsync(id, request, cancellationToken)).ToActionResult(this);
 
+    /// <summary>Soft delete (D107): ends every role, revokes every session, keeps the email and university id taken. 204. Not for yourself.</summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken) =>
+        (await users.DeleteAsync(id, cancellationToken)).ToActionResult(this);
+
     [HttpPost("{id:guid}/roles")]
     public async Task<IActionResult> AssignRole(Guid id, AssignRoleRequest request, CancellationToken cancellationToken) =>
         (await roles.AssignAsync(id, request, cancellationToken)).ToActionResult(this);

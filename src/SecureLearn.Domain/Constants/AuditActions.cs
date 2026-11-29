@@ -13,6 +13,7 @@ public static class AuditActions
     public const string UserUpdate = "user.update";           // profile fields edited by a System Admin
     public const string UserDeactivate = "user.deactivate";   // sessions are revoked with it
     public const string UserReactivate = "user.reactivate";
+    public const string UserDelete = "user.delete";           // System Admin soft-deleted the account (roles ended, sessions revoked); email and university id stay taken
     public const string RoleAssign = "role.assign";           // CD / SA / SysAdmin by System Admin
     public const string RoleRevoke = "role.revoke";
     public const string CourseCreate = "course.create";

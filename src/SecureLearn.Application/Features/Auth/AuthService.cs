@@ -67,8 +67,13 @@ public sealed class AuthService(
         await audit.WriteNowAsync(
             new AuditEntry(AuditActions.LoginSucceeded, account.Id, "user", account.Id.ToString()), cancellationToken);
 
+        // FindByEmailAsync does not fill the profile department; FindByIdAsync does (the same load as GET /api/me), so the
+        // login answer carries departmentId / departmentName and the client does not need a reload to know them. The
+        // account was just signed in, so a null here (deleted in the last instant) falls back to the facts already loaded.
+        var full = await accounts.FindByIdAsync(account.Id, cancellationToken) ?? account;
         var roles = await accounts.GetRoleAssignmentsAsync(account.Id, cancellationToken);
-        return Result<MeDto>.Ok(new MeDto(account.Id, account.Email, account.FullName, roles, account.MustChangePassword));
+        return Result<MeDto>.Ok(new MeDto(
+            full.Id, full.Email, full.FullName, roles, full.MustChangePassword, full.DepartmentId, full.DepartmentName));
     }
 
     public async Task<Result> LogoutAsync(CancellationToken cancellationToken)

@@ -22,10 +22,36 @@ public sealed class AdminValidatorTests
     [InlineData("a@example.edu", null, null)]
     [InlineData("a@example.edu", "   ", null)]
     [InlineData("a@example.edu", "Ann Lee", "SystemAdmin")]
-    [InlineData("a@example.edu", "Ann Lee", "CourseDirector")]
+    [InlineData("a@example.edu", "Ann Lee", "StudentsAdmin")]
     [InlineData("a@example.edu", "Ann Lee", "ta")]
     public void Invalid_create_requests_fail(string? email, string? name, string? role) =>
         Create.Validate(new CreateUserRequest(email, name, null, null, role)).IsValid.ShouldBeFalse();
+
+    // ---- D103 at creation: CourseDirector is allowed but needs a department ----
+
+    [Fact]
+    public void Course_director_is_allowed_at_creation_only_with_a_department()
+    {
+        Create.Validate(new CreateUserRequest("a@example.edu", "Ann Lee", null, Guid.NewGuid(), "CourseDirector")).IsValid.ShouldBeTrue();
+
+        foreach (var department in new Guid?[] { null, Guid.Empty })
+        {
+            var result = Create.Validate(new CreateUserRequest("a@example.edu", "Ann Lee", null, department, "CourseDirector"));
+            result.IsValid.ShouldBeFalse();
+            result.Errors.ShouldAllBe(e => e.PropertyName == "DepartmentId"); // one field, no duplicate message
+        }
+    }
+
+    [Theory]
+    [InlineData("Student")]
+    [InlineData("TA")]
+    [InlineData("Lecturer")]
+    public void Other_roles_keep_the_department_optional(string role)
+    {
+        Create.Validate(new CreateUserRequest("a@example.edu", "Ann Lee", null, null, role)).IsValid.ShouldBeTrue();
+        Create.Validate(new CreateUserRequest("a@example.edu", "Ann Lee", null, Guid.NewGuid(), role)).IsValid.ShouldBeTrue();
+        Create.Validate(new CreateUserRequest("a@example.edu", "Ann Lee", null, Guid.Empty, role)).IsValid.ShouldBeFalse();
+    }
 
     [Fact]
     public void An_empty_patch_fails_and_a_patch_with_one_field_passes()
@@ -47,8 +73,8 @@ public sealed class AdminValidatorTests
     [Theory]
     [InlineData("StudentsAdmin", true)]
     [InlineData("SystemAdmin", true)]
+    [InlineData("Lecturer", true)]
     [InlineData("TA", false)]
-    [InlineData("Lecturer", false)]
     [InlineData("Student", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
@@ -72,6 +98,7 @@ public sealed class AdminValidatorTests
     }
 
     [Theory]
+    [InlineData("Lecturer")]
     [InlineData("StudentsAdmin")]
     [InlineData("SystemAdmin")]
     public void Other_assignable_roles_must_not_carry_a_department(string role)

@@ -1,6 +1,7 @@
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
 using SecureLearn.Domain.Constants;
+using SecureLearn.Application.Features.Enrolments;
 using SecureLearn.Domain.Entities;
 
 namespace SecureLearn.Application.Features.Courses;
@@ -12,12 +13,14 @@ namespace SecureLearn.Application.Features.Courses;
 /// <c>course_offerings</c>, and the S5 link needs a course-scope CourseDirector row whose <c>scope_id</c> is an OFFERING
 /// (D4/D10). So a course creation links nobody yet, and creating an offering sets <c>course_director_id</c> = the caller and
 /// adds that row in the same transaction (D54).</para>
+/// <para>A new offering also enrols the course's department's students automatically, in the same transaction (D109).</para>
 /// </summary>
 public sealed class CourseService(
     ICourseDirectorGateway gateway,
     IAuditLogger audit,
     IUnitOfWork unitOfWork,
-    ICurrentUser currentUser)
+    ICurrentUser currentUser,
+    DepartmentAutoEnrolment autoEnrolment)
 {
     public async Task<Result<CourseDto>> CreateCourseAsync(CreateCourseRequest request, CancellationToken cancellationToken)
     {
@@ -123,6 +126,9 @@ public sealed class CourseService(
             return Result<OfferingDto>.Fail(OfferingTaken());
         }
 
+        // One transaction: the offering, its director link, the audit rows and the automatic enrolments (D109) are stored together or not at all.
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
         // The dates come from the semester (Semester.Dates); the client never sends them.
         var offering = CourseOffering.Create(courseId, actorId, academicYear, term);
         if (request.PassingGrade is { } passingGrade)
@@ -154,11 +160,17 @@ public sealed class CourseService(
             AuditActions.RoleAssign, actorId, "offering", offering.Id.ToString(),
             new Dictionary<string, object?> { ["role"] = RoleNames.CourseDirector, ["userId"] = actorId, ["scope"] = "course" }));
 
+        // D109: every active student of the COURSE's department (not of the creator's: directors change on handover) is enrolled.
+        // The director himself is left out (staff, D44 / D70). Takes the offering's advisory lock (D59) first.
+        await autoEnrolment.EnrolDepartmentIntoNewOfferingAsync(
+            offering.Id, offering.EndDate, course.DepartmentId, actorId, actorId, cancellationToken);
+
         if (!await unitOfWork.TrySaveChangesAsync(cancellationToken))
         {
             return Result<OfferingDto>.Fail(OfferingTaken());
         }
 
+        await transaction.CommitAsync(cancellationToken);
         return Result<OfferingDto>.Ok(ToDto(offering, course));
     }
 

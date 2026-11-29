@@ -32,11 +32,13 @@ public static class DependencyInjection
         // Scoped = one instance per HTTP request.
         services.AddScoped<AuthService>();
         services.AddScoped<MeService>();
+        services.AddScoped<DirectorHandover>();
         services.AddScoped<AdminUserService>();
         services.AddScoped<AdminRoleService>();
         services.AddScoped<CourseService>();
         services.AddScoped<StaffService>();
         services.AddScoped<EnrolmentService>();
+        services.AddScoped<DepartmentAutoEnrolment>();
         services.AddScoped<DepartmentService>();
         services.AddScoped<UploadIntake>();
         services.AddScoped<MaterialService>();

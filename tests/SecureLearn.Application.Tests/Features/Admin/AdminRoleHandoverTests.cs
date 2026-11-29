@@ -40,7 +40,7 @@ public sealed class AdminRoleHandoverTests
             new AdminUserDto(_target, "t@example.edu", "Target Person", null, null, true, false, false, DateTimeOffset.UnixEpoch, []));
         _handover.DepartmentExistsAsync(_department, Arg.Any<CancellationToken>()).Returns(true);
         _handover.HandOverAsync(Arg.Any<Guid>(), _target, _actor, Arg.Any<CancellationToken>()).Returns(true);
-        _roles = new AdminRoleService(_accounts, _handover, _sessions, _audit, _unitOfWork, _currentUser, _clock);
+        _roles = new AdminRoleService(_accounts, new DirectorHandover(_accounts, _handover, _audit, _clock), _sessions, _audit, _unitOfWork, _currentUser);
     }
 
     private void GivenActiveOfferings(params HandoverOffering[] offerings) =>

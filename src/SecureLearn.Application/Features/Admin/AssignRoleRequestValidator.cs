@@ -7,11 +7,11 @@ internal sealed class AssignRoleRequestValidator : AbstractValidator<AssignRoleR
 {
     public AssignRoleRequestValidator()
     {
-        // The allow-list is the rule: TA / Lecturer / Student (and unknown names) are refused with a 400.
+        // The allow-list is the rule: TA / Student (and unknown names) are refused with a 400.
         RuleFor(x => x.Role)
             .NotEmpty()
             .Must(role => role is not null && AdminRoles.Assignable.Contains(role))
-            .WithMessage("'Role' must be one of: CourseDirector, StudentsAdmin, SystemAdmin.");
+            .WithMessage("'Role' must be one of: CourseDirector, Lecturer, StudentsAdmin, SystemAdmin.");
 
         // D103: a Course Director always belongs to a department (the handover is by department). Whether the department
         // exists is checked by the service against the database.
@@ -20,7 +20,7 @@ internal sealed class AssignRoleRequestValidator : AbstractValidator<AssignRoleR
             .WithMessage("'Department Id' is required for the CourseDirector role.")
             .When(x => x.Role == RoleNames.CourseDirector);
 
-        // Any other assignable role has no department: refuse it instead of silently ignoring it.
+        // Any other assignable role (Lecturer, StudentsAdmin, SystemAdmin) has no department: refuse it instead of silently ignoring it.
         RuleFor(x => x.DepartmentId)
             .Null()
             .WithMessage("'Department Id' must be empty unless the role is CourseDirector.")
