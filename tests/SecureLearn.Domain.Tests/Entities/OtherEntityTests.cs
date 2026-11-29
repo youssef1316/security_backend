@@ -242,6 +242,52 @@ public sealed class OtherEntityTests
     }
 
     [Fact]
+    public void Hidden_material_is_not_visible_to_students_until_shown_again()
+    {
+        var material = CourseMaterial.Upload(TestData.Id(), TestData.Id(), "Week 1", "off/key", "application/pdf", 10,
+            TestData.Sha, null, weekNumber: 1, isHidden: true);
+
+        material.IsHidden.ShouldBeTrue();
+        material.IsVisibleAt(TestData.Now).ShouldBeFalse();
+
+        material.Show();
+        material.IsHidden.ShouldBeFalse();
+        material.IsVisibleAt(TestData.Now).ShouldBeTrue();
+
+        material.Hide();
+        material.IsVisibleAt(TestData.Now.AddYears(1)).ShouldBeFalse(); // hidden stays hidden whatever the time
+    }
+
+    [Fact]
+    public void Hidden_wins_over_a_visible_from_that_has_passed()
+    {
+        var material = CourseMaterial.Upload(TestData.Id(), TestData.Id(), "t", "k", "application/pdf", 10,
+            TestData.Sha, TestData.Now.AddDays(-1), isHidden: true);
+
+        material.IsVisibleAt(TestData.Now).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Material_is_visible_and_in_no_week_by_default()
+    {
+        var material = CourseMaterial.Upload(TestData.Id(), TestData.Id(), "t", "k", "application/pdf", 10, TestData.Sha, null);
+
+        material.IsHidden.ShouldBeFalse();
+        material.WeekNumber.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(13)]
+    public void Material_week_must_be_1_to_12(int week)
+    {
+        var ex = Should.Throw<DomainException>(() =>
+            CourseMaterial.Upload(TestData.Id(), TestData.Id(), "t", "k", "application/pdf", 10, TestData.Sha, null, weekNumber: week));
+
+        ex.Code.ShouldBe("material.week_invalid");
+    }
+
+    [Fact]
     public void Material_must_not_be_empty()
     {
         var ex = Should.Throw<DomainException>(() =>

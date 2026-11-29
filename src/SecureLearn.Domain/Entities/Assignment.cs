@@ -17,6 +17,16 @@ public sealed class Assignment : IHasTimestamps, ISoftDeletable
     public string? Instructions { get; private set; }
     public DateTimeOffset DueAt { get; private set; }
     public decimal MaxMark { get; private set; }
+
+    /// <summary>The weekly segment (1 to <see cref="Semester.WeekCount"/>) the assignment belongs to; null = "General".</summary>
+    public int? WeekNumber { get; private set; }
+
+    /// <summary>True when the assignment counts towards the course total (<see cref="WeightPercent"/>). Ungraded ones never count.</summary>
+    public bool IsGraded { get; private set; }
+
+    /// <summary>Share of the course total, in percent (greater than 0, at most 100). Required when graded, null otherwise.</summary>
+    public decimal? WeightPercent { get; private set; }
+
     public Guid CreatedBy { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -27,7 +37,7 @@ public sealed class Assignment : IHasTimestamps, ISoftDeletable
     }
 
     public static Assignment Create(Guid offeringId, string title, string? instructions, DateTimeOffset dueAt,
-        decimal maxMark, Guid createdBy) =>
+        decimal maxMark, Guid createdBy, int? weekNumber = null, bool isGraded = false, decimal? weightPercent = null) =>
         new()
         {
             Id = Guid.CreateVersion7(),
@@ -36,15 +46,22 @@ public sealed class Assignment : IHasTimestamps, ISoftDeletable
             Instructions = Guard.Optional(instructions, InstructionsMaxLength, "assignment.instructions_invalid"),
             DueAt = EnsureDueAt(dueAt),
             MaxMark = EnsureMaxMark(maxMark),
+            WeekNumber = EnsureWeek(weekNumber),
+            IsGraded = isGraded,
+            WeightPercent = EnsureWeight(isGraded, weightPercent),
             CreatedBy = Guard.NotEmpty(createdBy, "assignment.created_by_invalid")
         };
 
-    public void Update(string title, string? instructions, DateTimeOffset dueAt, decimal maxMark)
+    public void Update(string title, string? instructions, DateTimeOffset dueAt, decimal maxMark,
+        int? weekNumber = null, bool isGraded = false, decimal? weightPercent = null)
     {
         Title = Guard.Required(title, TitleMaxLength, "assignment.title_invalid");
         Instructions = Guard.Optional(instructions, InstructionsMaxLength, "assignment.instructions_invalid");
         DueAt = EnsureDueAt(dueAt);
         MaxMark = EnsureMaxMark(maxMark);
+        WeekNumber = EnsureWeek(weekNumber);
+        IsGraded = isGraded;
+        WeightPercent = EnsureWeight(isGraded, weightPercent);
     }
 
     /// <summary>A submission is late when it arrives after the due date. The server clock decides, never the client.</summary>
@@ -59,4 +76,20 @@ public sealed class Assignment : IHasTimestamps, ISoftDeletable
         maxMark is <= 0 or > MaxMarkLimit || decimal.Round(maxMark, 2) != maxMark
             ? throw new DomainException("assignment.max_mark_invalid")
             : maxMark;
+
+    private static int? EnsureWeek(int? weekNumber) =>
+        weekNumber is { } week && !Semester.IsValidWeek(week) ? throw new DomainException("assignment.week_invalid") : weekNumber;
+
+    /// <summary>Graded: a weight above 0 and at most 100 with 2 decimals (numeric(5,2)). Ungraded: no weight at all.</summary>
+    private static decimal? EnsureWeight(bool isGraded, decimal? weightPercent)
+    {
+        if (!isGraded)
+        {
+            return weightPercent is null ? null : throw new DomainException("assignment.weight_invalid");
+        }
+
+        return weightPercent is > 0 and <= 100 && decimal.Round(weightPercent.Value, 2) == weightPercent
+            ? weightPercent
+            : throw new DomainException("assignment.weight_invalid");
+    }
 }

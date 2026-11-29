@@ -38,7 +38,7 @@ internal sealed class AuditLogger(
 
         var (oldJson, newJson) = AuditValues.Build(entry.OldValues, entry.NewValues);
         return AuditLog.Record(
-            entry.Action, clock.UtcNow, entry.UserId ?? currentUser.UserId, entry.EntityType, entry.EntityId,
+            entry.Action, clock.UtcNow, entry.BySystem ? null : entry.UserId ?? currentUser.UserId, entry.EntityType, entry.EntityId,
             oldJson, newJson, client.IpAddress, client.CorrelationId);
     }
 }

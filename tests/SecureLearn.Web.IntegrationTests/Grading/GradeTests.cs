@@ -78,30 +78,30 @@ public sealed class GradeTests(TestDatabaseFixture database) : GradingTestBase(d
     {
         var w = await NewWorldAsync();
         var submission = await SubmitOkAsync(w.Student, OfferingId, w.Assignment);
-        var second = await SubmitOkAsync(w.Student, OfferingId, w.Assignment, extra: "second try");
         await DraftOkAsync(w.Ta, OfferingId, submission, 70, "Fine");
 
-        using var taPublish = await PublishAsync(w.Ta, OfferingId, submission);
-        using var cdPublish = await PublishAsync(Director, OfferingId, submission);
-        using var studentPublish = await PublishAsync(w.Student, OfferingId, submission);
-        using var noGrade = await PublishAsync(w.Lecturer, OfferingId, second);
+        using var taPublish = await PublishAllAsync(w.Ta, OfferingId, w.Assignment);
+        using var cdPublish = await PublishAllAsync(Director, OfferingId, w.Assignment);
+        using var studentPublish = await PublishAllAsync(w.Student, OfferingId, w.Assignment);
         taPublish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         cdPublish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         studentPublish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        noGrade.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await GradesAsync()).ShouldHaveSingleItem().Status.ShouldBe(GradeStatus.Draft);
         (await StudentGradesAsync(w.Student)).GetProperty("totalCount").GetInt32().ShouldBe(0);
 
-        using var published = await PublishAsync(w.Lecturer, OfferingId, submission);
+        // The single-grade publish route is gone: there is no way to publish one grade on its own.
+        using var single = await w.Lecturer.PostAsync($"/api/offerings/{OfferingId}/submissions/{submission}/grade/publish");
+        single.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
+        (await GradesAsync()).ShouldHaveSingleItem().Status.ShouldBe(GradeStatus.Draft);
+
+        using var published = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
         published.StatusCode.ShouldBe(HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
-        var body = await JsonAsync(published);
-        body.GetProperty("status").GetString().ShouldBe("published");
-        body.GetProperty("releasedAt").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.String);
-        ETagOf(published).ShouldBe(body.GetProperty("etag").GetString());
+        (await JsonAsync(published)).GetProperty("publishedCount").GetInt32().ShouldBe(1);
 
         var grade = (await GradesAsync()).ShouldHaveSingleItem();
         grade.Status.ShouldBe(GradeStatus.Published);
         grade.PublishedBy.ShouldBe(w.LecturerId);
+        grade.ReleasedAt.ShouldNotBeNull();
         var audit = (await AuditRowsAsync(AuditActions.GradePublish)).ShouldHaveSingleItem();
         audit.UserId.ShouldBe(w.LecturerId);
         audit.OldValues!.ShouldContain("draft");
@@ -120,12 +120,11 @@ public sealed class GradeTests(TestDatabaseFixture database) : GradingTestBase(d
         item.TryGetProperty("gradedBy", out _).ShouldBeFalse();
         item.TryGetProperty("etag", out _).ShouldBeFalse();
 
-        // Published = locked for the people who draft; publishing twice is a conflict. Nothing changed, nothing audited.
-        using var again = await PublishAsync(w.Lecturer, OfferingId, submission);
+        // Published = locked for the people who draft. Publishing again publishes nothing (0). Nothing changed, nothing more audited.
+        using var again = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
         using var taEdit = await PutGradeAsync(w.Ta, OfferingId, submission, 99m);
         using var lecturerEdit = await PutGradeAsync(w.Lecturer, OfferingId, submission, 99m);
-        again.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await CodeOf(again)).ShouldBe("grade.already_published");
+        (await JsonAsync(again)).GetProperty("publishedCount").GetInt32().ShouldBe(0);
         taEdit.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         lecturerEdit.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await CodeOf(taEdit)).ShouldBe("grade.published_locked");
@@ -139,8 +138,10 @@ public sealed class GradeTests(TestDatabaseFixture database) : GradingTestBase(d
     {
         var w = await NewWorldAsync();
         var submission = await SubmitOkAsync(w.Student, OfferingId, w.Assignment);
-        var draftOnly = await SubmitOkAsync(w.Student, OfferingId, w.Assignment, extra: "draft only");
-        var noGrade = await SubmitOkAsync(w.Student, OfferingId, w.Assignment, extra: "no grade");
+        // These two live on a second assignment that is never published (publishing is per assignment and needs every grade).
+        var other = await NewAssignmentAsync(w.Ta, OfferingId);
+        var draftOnly = await SubmitOkAsync(w.Student, OfferingId, other, extra: "draft only");
+        var noGrade = await SubmitOkAsync(w.Student, OfferingId, other, extra: "no grade");
         await DraftOkAsync(w.Ta, OfferingId, submission, 70, "ok");
         var draftTag = await DraftOkAsync(w.Ta, OfferingId, draftOnly, 40);
         var tag = await PublishOkAsync(w.Lecturer, OfferingId, submission);

@@ -26,6 +26,15 @@ internal sealed class GradeGateway(AppDbContext db, IClock clock) : IGradeGatewa
     public Task<Grade?> FindForUpdateAsync(Guid submissionId, CancellationToken cancellationToken) =>
         db.Grades.FirstOrDefaultAsync(g => g.SubmissionId == submissionId, cancellationToken);
 
+    public Task<int> CountUngradedLatestSubmissionsAsync(Guid assignmentId, CancellationToken cancellationToken) =>
+        db.Submissions.AsNoTracking()
+            .Where(s => s.AssignmentId == assignmentId
+                        && s.AttemptNo == db.Submissions
+                            .Where(other => other.AssignmentId == s.AssignmentId && other.StudentId == s.StudentId)
+                            .Max(other => other.AttemptNo)
+                        && !db.Grades.Any(g => g.SubmissionId == s.Id))
+            .CountAsync(cancellationToken);
+
     public async Task<IReadOnlyList<Grade>> ListDraftsForUpdateAsync(Guid assignmentId, CancellationToken cancellationToken) =>
         await (from g in db.Grades
                join s in db.Submissions on g.SubmissionId equals s.Id

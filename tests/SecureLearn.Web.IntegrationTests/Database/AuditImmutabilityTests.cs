@@ -35,8 +35,6 @@ public sealed class AuditImmutabilityTests(TestDatabaseFixture database)
     [DbFact]
     public async Task The_app_account_can_insert_but_never_update_delete_or_truncate_the_log_tables()
     {
-        await database.ResetAsync();
-
         foreach (var (table, insert, update, delete, truncate) in Tables)
         {
             // INSERT still works (the app must be able to write its trail).

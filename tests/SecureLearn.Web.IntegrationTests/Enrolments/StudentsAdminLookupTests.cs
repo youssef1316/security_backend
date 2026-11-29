@@ -14,7 +14,7 @@ public sealed class StudentsAdminLookupTests(TestDatabaseFixture database) : Enr
     public async Task The_offering_list_shows_code_title_year_and_term_only_newest_year_first_and_is_paged()
     {
         var courseTwo = await CreateCourseAsync(Director, "CS202");
-        var later = await CreateOfferingAsync(Director, courseTwo, "2026/27", "Term 2");
+        var later = await CreateOfferingAsync(Director, courseTwo, "2026/27", "Semester 2");
 
         using var response = await Sa.GetAsync("/api/students-admin/offerings");
 

@@ -9,6 +9,10 @@ namespace SecureLearn.Application.Features.Admin;
 /// <summary>
 /// System Admin use cases on accounts: list, create, patch (profile, deactivate / reactivate) and force-logout.
 /// Every write runs inside one transaction and one SaveChanges together with its audit row (BACKEND_RULES section 4, 11).
+/// <para>The Students Admin gets the SAME use cases for STUDENT accounts only (D101): the <c>*StudentAccount*</c> methods
+/// below run the same code with <see cref="Scope.Students"/>, which (a) always gives the global Student marker at creation
+/// and (b) answers one and the same <c>404 student_account.not_found</c> for any target that is not a student account
+/// (unknown, deleted, staff, admin, or the caller), so the routes cannot be used to probe other accounts.</para>
 /// </summary>
 public sealed class AdminUserService(
     IAdminAccountGateway accounts,
@@ -18,36 +22,66 @@ public sealed class AdminUserService(
     ICurrentUser currentUser,
     IClock clock)
 {
-    public async Task<Result<PagedResult<AdminUserDto>>> ListAsync(ListUsersQuery query, CancellationToken cancellationToken)
+    /// <summary>Which accounts a use case may touch: any account (System Admin) or student accounts only (Students Admin).</summary>
+    private enum Scope
+    {
+        AnyAccount,
+        Students,
+    }
+
+    public Task<Result<PagedResult<AdminUserDto>>> ListAsync(ListUsersQuery query, CancellationToken cancellationToken) =>
+        ListCoreAsync(query, Scope.AnyAccount, cancellationToken);
+
+    /// <summary>Students Admin: the same page as <see cref="ListAsync"/>, but only student accounts.</summary>
+    public Task<Result<PagedResult<AdminUserDto>>> ListStudentAccountsAsync(ListUsersQuery query, CancellationToken cancellationToken) =>
+        ListCoreAsync(query, Scope.Students, cancellationToken);
+
+    private async Task<Result<PagedResult<AdminUserDto>>> ListCoreAsync(ListUsersQuery query, Scope scope, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
 
         var search = string.IsNullOrWhiteSpace(query.Q) ? null : query.Q.Trim();
-        var page = await accounts.ListAsync(
-            search, PagedResult<AdminUserDto>.ClampPage(query.Page), PagedResult<AdminUserDto>.ClampPageSize(query.PageSize), cancellationToken);
+        var pageNumber = PagedResult<AdminUserDto>.ClampPage(query.Page);
+        var pageSize = PagedResult<AdminUserDto>.ClampPageSize(query.PageSize);
+        var page = scope == Scope.Students
+            ? await accounts.ListStudentAccountsAsync(search, pageNumber, pageSize, cancellationToken)
+            : await accounts.ListAsync(search, pageNumber, pageSize, cancellationToken);
         return Result<PagedResult<AdminUserDto>>.Ok(page);
     }
 
-    public async Task<Result<CreatedUserDto>> CreateAsync(CreateUserRequest request, CancellationToken cancellationToken)
+    public Task<Result<CreatedUserDto>> CreateAsync(CreateUserRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (currentUser.UserId is not { } actorId)
-        {
-            return Result<CreatedUserDto>.Fail(Errors.Unauthorized());
-        }
 
         var marker = string.IsNullOrWhiteSpace(request.Role) ? null : request.Role.Trim();
         if (marker is not null && !AdminRoles.Markers.Contains(marker))
         {
             // The validator already refuses this; kept as the rule's second line of defence.
-            return Result<CreatedUserDto>.Fail(Errors.Validation(
+            return Task.FromResult(Result<CreatedUserDto>.Fail(Errors.Validation(
                 "role.not_assignable", "That role cannot be given when an account is created.",
-                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: Student, TA, Lecturer."] }));
+                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["role"] = ["'Role' must be one of: Student, TA, Lecturer."] })));
+        }
+
+        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, marker, cancellationToken);
+    }
+
+    /// <summary>Students Admin: creates a STUDENT account. The role is not part of the request; the server always gives the global Student marker.</summary>
+    public Task<Result<CreatedUserDto>> CreateStudentAccountAsync(CreateStudentAccountRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return CreateCoreAsync(request.Email, request.FullName, request.UniversityId, request.DepartmentId, RoleNames.Student, cancellationToken);
+    }
+
+    private async Task<Result<CreatedUserDto>> CreateCoreAsync(
+        string? email, string? fullName, string? universityId, Guid? departmentId, string? marker, CancellationToken cancellationToken)
+    {
+        if (currentUser.UserId is not { } actorId)
+        {
+            return Result<CreatedUserDto>.Fail(Errors.Unauthorized());
         }
 
         var expiresAt = clock.UtcNow + TemporaryPasswordPolicy.Lifetime;
-        var account = new NewAccount(
-            request.Email!.Trim(), request.FullName!.Trim(), request.UniversityId?.Trim(), request.DepartmentId, marker);
+        var account = new NewAccount(email!.Trim(), fullName!.Trim(), universityId?.Trim(), departmentId, marker);
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
@@ -81,7 +115,14 @@ public sealed class AdminUserService(
         return Result<CreatedUserDto>.Ok(new CreatedUserDto(dto!, created.Value.TemporaryPassword, expiresAt));
     }
 
-    public async Task<Result<AdminUserDto>> UpdateAsync(Guid userId, UpdateUserRequest request, CancellationToken cancellationToken)
+    public Task<Result<AdminUserDto>> UpdateAsync(Guid userId, UpdateUserRequest request, CancellationToken cancellationToken) =>
+        UpdateCoreAsync(userId, request, Scope.AnyAccount, cancellationToken);
+
+    /// <summary>Students Admin: patch / deactivate / reactivate, for a student account only (else 404 <c>student_account.not_found</c>).</summary>
+    public Task<Result<AdminUserDto>> UpdateStudentAccountAsync(Guid userId, UpdateUserRequest request, CancellationToken cancellationToken) =>
+        UpdateCoreAsync(userId, request, Scope.Students, cancellationToken);
+
+    private async Task<Result<AdminUserDto>> UpdateCoreAsync(Guid userId, UpdateUserRequest request, Scope scope, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (currentUser.UserId is not { } actorId)
@@ -91,10 +132,10 @@ public sealed class AdminUserService(
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        var state = await accounts.FindAsync(userId, cancellationToken);
+        var state = await FindTargetAsync(userId, actorId, scope, cancellationToken);
         if (state is null)
         {
-            return Result<AdminUserDto>.Fail(Errors.NotFound("user.not_found", "The user was not found."));
+            return Result<AdminUserDto>.Fail(NotFound(scope));
         }
 
         var profileChanged = ProfileChanges(state, request, out var fullName, out var universityId, out var departmentId);
@@ -134,14 +175,22 @@ public sealed class AdminUserService(
     /// target ends, the security stamp and any lockout are reset, and the user must change the new password at login (D63).
     /// Refused for the caller's own account (409): an admin who forgot their password must ask another admin.
     /// </summary>
-    public async Task<Result<TemporaryPasswordDto>> ResetTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken)
+    public Task<Result<TemporaryPasswordDto>> ResetTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken) =>
+        ResetCoreAsync(userId, Scope.AnyAccount, cancellationToken);
+
+    /// <summary>Students Admin: the same reset for a student account only (else 404 <c>student_account.not_found</c>, also for the caller's own id).</summary>
+    public Task<Result<TemporaryPasswordDto>> ResetStudentTemporaryPasswordAsync(Guid userId, CancellationToken cancellationToken) =>
+        ResetCoreAsync(userId, Scope.Students, cancellationToken);
+
+    private async Task<Result<TemporaryPasswordDto>> ResetCoreAsync(Guid userId, Scope scope, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } actorId)
         {
             return Result<TemporaryPasswordDto>.Fail(Errors.Unauthorized());
         }
 
-        if (userId == actorId)
+        // In the students scope the caller is never a student account, so their own id ends in the shared 404 below.
+        if (scope == Scope.AnyAccount && userId == actorId)
         {
             return Result<TemporaryPasswordDto>.Fail(Errors.Conflict(
                 "user.self_reset", "You cannot reset your own password here. Use the change-password feature, or ask another System Admin."));
@@ -149,10 +198,10 @@ public sealed class AdminUserService(
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        var state = await accounts.FindAsync(userId, cancellationToken);
+        var state = await FindTargetAsync(userId, actorId, scope, cancellationToken);
         if (state is null)
         {
-            return Result<TemporaryPasswordDto>.Fail(Errors.NotFound("user.not_found", "The user was not found."));
+            return Result<TemporaryPasswordDto>.Fail(NotFound(scope));
         }
 
         if (!state.IsActive)
@@ -181,7 +230,14 @@ public sealed class AdminUserService(
         return Result<TemporaryPasswordDto>.Ok(new TemporaryPasswordDto(userId, password, expiresAt));
     }
 
-    public async Task<Result<SessionsRevokedDto>> RevokeSessionsAsync(Guid userId, CancellationToken cancellationToken)
+    public Task<Result<SessionsRevokedDto>> RevokeSessionsAsync(Guid userId, CancellationToken cancellationToken) =>
+        RevokeSessionsCoreAsync(userId, Scope.AnyAccount, cancellationToken);
+
+    /// <summary>Students Admin: force logout of a student account only (else 404 <c>student_account.not_found</c>).</summary>
+    public Task<Result<SessionsRevokedDto>> RevokeStudentSessionsAsync(Guid userId, CancellationToken cancellationToken) =>
+        RevokeSessionsCoreAsync(userId, Scope.Students, cancellationToken);
+
+    private async Task<Result<SessionsRevokedDto>> RevokeSessionsCoreAsync(Guid userId, Scope scope, CancellationToken cancellationToken)
     {
         if (currentUser.UserId is not { } actorId)
         {
@@ -190,9 +246,9 @@ public sealed class AdminUserService(
 
         await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        if (await accounts.FindAsync(userId, cancellationToken) is null)
+        if (await FindTargetAsync(userId, actorId, scope, cancellationToken) is null)
         {
-            return Result<SessionsRevokedDto>.Fail(Errors.NotFound("user.not_found", "The user was not found."));
+            return Result<SessionsRevokedDto>.Fail(NotFound(scope));
         }
 
         var count = await sessions.RevokeAllExceptAsync(userId, null, cancellationToken);
@@ -204,6 +260,22 @@ public sealed class AdminUserService(
 
         return Result<SessionsRevokedDto>.Ok(new SessionsRevokedDto(count));
     }
+
+    // The target of a write: any existing account for the System Admin; for the Students Admin only a student account that
+    // is not the caller. Anything else is "not found" (null), so the answer never tells a staff account from a missing one.
+    private async Task<AdminAccountState?> FindTargetAsync(Guid userId, Guid actorId, Scope scope, CancellationToken cancellationToken)
+    {
+        if (scope == Scope.Students && (userId == actorId || !await accounts.IsStudentAccountAsync(userId, cancellationToken)))
+        {
+            return null;
+        }
+
+        return await accounts.FindAsync(userId, cancellationToken);
+    }
+
+    private static Error NotFound(Scope scope) => scope == Scope.Students
+        ? Errors.NotFound("student_account.not_found", "The student account was not found.")
+        : Errors.NotFound("user.not_found", "The user was not found.");
 
     // Turns the account off, ends all its sessions and refuses to leave the system without an active System Admin.
     private async Task<Error?> DeactivateAsync(Guid userId, Guid actorId, CancellationToken cancellationToken)

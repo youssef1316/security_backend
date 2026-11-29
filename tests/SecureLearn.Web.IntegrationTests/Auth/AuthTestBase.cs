@@ -6,7 +6,7 @@ using SecureLearn.Web.IntegrationTests.Infrastructure;
 namespace SecureLearn.Web.IntegrationTests.Auth;
 
 /// <summary>
-/// Gives every test a clean database, seeded roles and its own app instance (so rate-limit counters and the fake
+/// Gives every test seeded roles and its own app instance (so rate-limit counters and the fake
 /// clock never leak between tests). Classes using it must carry <c>[Collection(DatabaseTestGroup.Name)]</c>.
 /// </summary>
 public abstract class AuthTestBase(TestDatabaseFixture database) : IAsyncLifetime
@@ -20,7 +20,6 @@ public abstract class AuthTestBase(TestDatabaseFixture database) : IAsyncLifetim
 
     public virtual async Task InitializeAsync()
     {
-        await Database.ResetAsync();
         Factory = new DbAppFactory(Database, Settings);
         await TestAccounts.SeedRolesAsync(Factory);
     }

@@ -72,16 +72,8 @@ public sealed class StaffTests(TestDatabaseFixture database) : CourseTestBase(da
         (await AccessAsync(tessId, _offeringId, CourseAction.AssignStaff)).ShouldBe(CourseAccessDecision.Forbidden);
     }
 
-    [DbTheory]
-    [InlineData("CourseDirector")]
-    [InlineData("StudentsAdmin")]
-    [InlineData("SystemAdmin")]
-    [InlineData("Student")]
-    [InlineData("Wizard")]
-    [InlineData("ta")]
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task A_director_cannot_assign_any_role_other_than_ta_or_lecturer(string? role)
+    [DbFact]
+    public async Task A_director_cannot_assign_any_role_other_than_ta_or_lecturer()
     {
         // Even someone who really holds that global role, and even the director themself: the role field decides.
         var candidateId = await TestAccounts.CreateAsync(
@@ -89,14 +81,18 @@ public sealed class StaffTests(TestDatabaseFixture database) : CourseTestBase(da
             RoleNames.TA, RoleNames.Student, RoleNames.CourseDirector, RoleNames.StudentsAdmin, RoleNames.SystemAdmin);
         var rowsBefore = await QueryAsync(db => db.UserRoles.CountAsync());
 
-        using var response = await AssignAsync(candidateId, role);
-        using var self = await AssignAsync(_directorId, role);
+        foreach (var role in new string?[] { "CourseDirector", "StudentsAdmin", "SystemAdmin", "Student", "Wizard", "ta", "", null })
+        {
+            var row = $"role={role ?? "null"}";
+            using var response = await AssignAsync(candidateId, role);
+            using var self = await AssignAsync(_directorId, role);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        self.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await BodyAsync(response)).GetProperty("errors").TryGetProperty("role", out _).ShouldBeTrue();
-        (await QueryAsync(db => db.UserRoles.CountAsync())).ShouldBe(rowsBefore); // nothing written
-        (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.StaffAssign))).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            self.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await BodyAsync(response)).GetProperty("errors").TryGetProperty("role", out _).ShouldBeTrue(row);
+            (await QueryAsync(db => db.UserRoles.CountAsync())).ShouldBe(rowsBefore, row); // nothing written
+            (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.StaffAssign))).ShouldBe(0, row);
+        }
     }
 
     [DbFact]

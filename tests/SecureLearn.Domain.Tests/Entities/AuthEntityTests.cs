@@ -20,6 +20,20 @@ public sealed class AuthEntityTests
     }
 
     [Fact]
+    public void Changing_the_department_replaces_it_and_an_empty_id_is_refused()
+    {
+        var user = User.Create("a@example.edu", "Ann Example", null, null);
+        var department = Guid.NewGuid();
+
+        user.ChangeDepartment(department);
+
+        user.DepartmentId.ShouldBe(department);
+        user.FullName.ShouldBe("Ann Example"); // nothing else changes
+        Should.Throw<DomainException>(() => user.ChangeDepartment(Guid.Empty)).Code.ShouldBe("user.department_invalid");
+        user.DepartmentId.ShouldBe(department);
+    }
+
+    [Fact]
     public void A_temporary_password_expires_at_its_deadline_and_clearing_it_resets_both_fields()
     {
         var user = User.Create("a@example.edu", "Ann Example", null, null);

@@ -9,7 +9,8 @@ namespace SecureLearn.Web.Controllers;
 
 /// <summary>
 /// Grading inside one offering. Every route stacks a coarse role policy with the course action (a wrong role is 403, D57):
-/// <c>PUT</c> a draft = TA / Lecturer (<c>AssignGrade</c>); publish (single and bulk) = Lecturer only (<c>PublishGrade</c>);
+/// <c>PUT</c> a draft = TA / Lecturer (<c>AssignGrade</c>); publish = Lecturer only (<c>PublishGrade</c>), and only in bulk
+/// per assignment (there is no single-grade publish);
 /// <c>PATCH</c> a published grade = Course Director only (<c>EditGrade</c>, <c>If-Match</c> required). Every response that
 /// carries one grade also carries its <c>ETag</c>.
 /// </summary>
@@ -34,14 +35,10 @@ public sealed class GradesController(GradeService grades) : ControllerBase
     public async Task<IActionResult> Edit(Guid offeringId, Guid submissionId, EditGradeRequest request, CancellationToken cancellationToken) =>
         WithETag(await grades.EditAsync(offeringId, submissionId, Request.Headers.IfMatch.ToString(), request, cancellationToken));
 
-    /// <summary>Publishes one draft grade. Lecturer only; 404 without a grade; 409 when already published.</summary>
-    [HttpPost("submissions/{submissionId:guid}/grade/publish")]
-    [Authorize(Policy = Policies.Lecturer)]
-    [RequireCourseAction(CourseAction.PublishGrade)]
-    public async Task<IActionResult> Publish(Guid offeringId, Guid submissionId, CancellationToken cancellationToken) =>
-        WithETag(await grades.PublishAsync(offeringId, submissionId, cancellationToken));
-
-    /// <summary>Publishes every draft grade of the assignment, all or nothing, one audit row per grade. Lecturer only.</summary>
+    /// <summary>
+    /// Publishes every draft grade of the assignment, all or nothing, one audit row per grade, plus a course-wide announcement
+    /// without marks. Lecturer only. 409 <c>grade.ungraded_submissions</c> while a student's latest submission has no grade.
+    /// </summary>
     [HttpPost("assignments/{assignmentId:guid}/grades/publish")]
     [Authorize(Policy = Policies.Lecturer)]
     [RequireCourseAction(CourseAction.PublishGrade)]

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -30,7 +31,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
             title = "  Introduction to Computing ",
             credits = 15,
             description = "Basics.",
-            departmentId = DepartmentId,
+            departmentId = Guid.NewGuid(), // never taken from the body: the course gets the director's own department
             createdBy = Guid.NewGuid(), // never taken from the body
         });
 
@@ -62,7 +63,6 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
             code = "CS101",
             title = "Intro",
             credits = 10,
-            departmentId = DepartmentId,
             programmeId,
         });
 
@@ -71,7 +71,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
     }
 
     [DbFact]
-    public async Task Unknown_department_unknown_programme_or_a_programme_of_another_department_is_400_and_nothing_is_stored()
+    public async Task Unknown_programme_or_a_programme_of_another_department_is_400_and_nothing_is_stored()
     {
         var (client, _) = await NewDirectorAsync();
         using var c = client;
@@ -80,9 +80,8 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
 
         var bodies = new object[]
         {
-            new { code = "CS101", title = "Intro", credits = 10, departmentId = Guid.NewGuid() },
-            new { code = "CS101", title = "Intro", credits = 10, departmentId = DepartmentId, programmeId = Guid.NewGuid() },
-            new { code = "CS101", title = "Intro", credits = 10, departmentId = DepartmentId, programmeId = foreignProgramme },
+            new { code = "CS101", title = "Intro", credits = 10, programmeId = Guid.NewGuid() },
+            new { code = "CS101", title = "Intro", credits = 10, programmeId = foreignProgramme },
         };
         foreach (var body in bodies)
         {
@@ -94,41 +93,94 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.CourseCreate))).ShouldBe(0);
     }
 
-    [DbTheory]
-    [InlineData(null, "Intro", 10)]
-    [InlineData("", "Intro", 10)]
-    [InlineData("CS 101", "Intro", 10)]
-    [InlineData("CS/101", "Intro", 10)]
-    [InlineData("THIS-CODE-IS-WAY-TOO-LONG", "Intro", 10)]
-    [InlineData("CS101", null, 10)]
-    [InlineData("CS101", "   ", 10)]
-    [InlineData("CS101", "Bad\u0007Title", 10)]
-    [InlineData("CS101", "Intro", 0)]
-    [InlineData("CS101", "Intro", 121)]
-    [InlineData("CS101", "Intro", null)]
-    public async Task Invalid_course_fields_are_400(string? code, string? title, int? credits)
+    [DbFact]
+    public async Task A_director_without_a_profile_department_gets_422_no_department_and_nothing_is_stored()
+    {
+        var (client, _) = await NewDirectorAsync(withDepartment: false);
+        using var c = client;
+
+        // A department sent by the client does not help: it is never read.
+        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Intro", credits = 10 });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+        (await BodyAsync(response)).GetProperty("code").GetString().ShouldBe("course_director.no_department");
+        (await QueryAsync(db => db.Courses.CountAsync())).ShouldBe(0);
+        (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.CourseCreate))).ShouldBe(0);
+    }
+
+    [DbFact]
+    public async Task Me_shows_the_profile_department_of_the_director_and_nulls_when_there_is_none()
+    {
+        var (withDepartment, _) = await NewDirectorAsync();
+        using var a = withDepartment;
+        var (without, _) = await NewDirectorAsync("director.two@example.edu", withDepartment: false);
+        using var b = without;
+
+        var mine = await BodyAsync(await withDepartment.GetAsync("/api/me"));
+        var none = await BodyAsync(await without.GetAsync("/api/me"));
+
+        mine.GetProperty("departmentId").GetGuid().ShouldBe(DepartmentId);
+        mine.GetProperty("departmentName").GetString().ShouldBe("Computer Science");
+        none.GetProperty("departmentId").ValueKind.ShouldBe(JsonValueKind.Null);
+        none.GetProperty("departmentName").ValueKind.ShouldBe(JsonValueKind.Null);
+        none.GetProperty("mustChangePassword").GetBoolean().ShouldBeFalse();
+    }
+
+    [DbFact]
+    public async Task A_course_always_gets_the_department_of_the_director_who_creates_it()
+    {
+        var otherDepartment = await SeedDepartmentAsync("EE");
+        var (client, directorId) = await NewDirectorAsync();
+        using var c = client;
+        await SetDepartmentAsync(directorId, otherDepartment);
+
+        using var response = await client.PostAsync("/api/courses", new { code = "EE101", title = "Circuits", credits = 10 });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(response)).GetProperty("departmentId").GetGuid().ShouldBe(otherDepartment);
+        (await QueryAsync(db => db.Courses.AsNoTracking().SingleAsync())).DepartmentId.ShouldBe(otherDepartment);
+    }
+
+    [DbFact]
+    public async Task Invalid_course_fields_are_400()
     {
         var (client, _) = await NewDirectorAsync();
         using var c = client;
 
-        using var response = await client.PostAsync("/api/courses", new { code, title, credits, departmentId = DepartmentId });
+        var rows = new (string? Code, string? Title, int? Credits)[]
+        {
+            (null, "Intro", 10),
+            ("", "Intro", 10),
+            ("CS 101", "Intro", 10),
+            ("CS/101", "Intro", 10),
+            ("THIS-CODE-IS-WAY-TOO-LONG", "Intro", 10),
+            ("CS101", null, 10),
+            ("CS101", "   ", 10),
+            ("CS101", "Bad\u0007Title", 10),
+            ("CS101", "Intro", 0),
+            ("CS101", "Intro", 121),
+            ("CS101", "Intro", null),
+        };
+        foreach (var (code, title, credits) in rows)
+        {
+            var row = $"code={code ?? "null"}, title={title ?? "null"}, credits={credits?.ToString(CultureInfo.InvariantCulture) ?? "null"}";
+            using var response = await client.PostAsync("/api/courses", new { code, title, credits });
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await QueryAsync(db => db.Courses.CountAsync())).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await QueryAsync(db => db.Courses.CountAsync())).ShouldBe(0, row);
+        }
     }
 
     [DbFact]
-    public async Task A_missing_department_a_too_long_title_and_a_too_long_description_are_400()
+    public async Task A_too_long_title_and_a_too_long_description_are_400()
     {
         var (client, _) = await NewDirectorAsync();
         using var c = client;
 
         foreach (var body in new object[]
                  {
-                     new { code = "CS101", title = "Intro", credits = 10 },
-                     new { code = "CS101", title = new string('t', 201), credits = 10, departmentId = DepartmentId },
-                     new { code = "CS101", title = "Intro", credits = 10, description = new string('d', 4001), departmentId = DepartmentId },
-                     new { code = "CS101", title = "Intro", credits = 10, departmentId = Guid.Empty },
+                     new { code = "CS101", title = new string('t', 201), credits = 10 },
+                     new { code = "CS101", title = "Intro", credits = 10, description = new string('d', 4001) },
                  })
         {
             using var response = await client.PostAsync("/api/courses", body);
@@ -143,8 +195,8 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         using var c = client;
         await CreateCourseAsync(client, "CS101");
 
-        using var same = await client.PostAsync("/api/courses", new { code = "CS101", title = "Again", credits = 10, departmentId = DepartmentId });
-        using var lower = await client.PostAsync("/api/courses", new { code = "cs101", title = "Again", credits = 10, departmentId = DepartmentId });
+        using var same = await client.PostAsync("/api/courses", new { code = "CS101", title = "Again", credits = 10 });
+        using var lower = await client.PostAsync("/api/courses", new { code = "cs101", title = "Again", credits = 10 });
 
         same.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         lower.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -165,7 +217,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
             await db.SaveChangesAsync();
         }
 
-        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Again", credits = 10, departmentId = DepartmentId });
+        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Again", credits = 10 });
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
     }
@@ -180,8 +232,8 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         (await secondClient.LoginAsync(DirectorEmail, TestAccounts.StrongPassword)).EnsureSuccessStatusCode();
 
         var responses = await Task.WhenAll(
-            firstClient.PostAsync("/api/courses", new { code = "RACE1", title = "Race", credits = 10, departmentId = DepartmentId }),
-            secondClient.PostAsync("/api/courses", new { code = "RACE1", title = "Race", credits = 10, departmentId = DepartmentId }));
+            firstClient.PostAsync("/api/courses", new { code = "RACE1", title = "Race", credits = 10 }),
+            secondClient.PostAsync("/api/courses", new { code = "RACE1", title = "Race", credits = 10 }));
 
         responses.Select(r => r.StatusCode).Order().ShouldBe([HttpStatusCode.Created, HttpStatusCode.Conflict]);
         (await QueryAsync(db => db.Courses.CountAsync())).ShouldBe(1);
@@ -214,7 +266,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         var (client, _) = await NewDirectorAsync();
         using var c = client;
 
-        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Intro", credits = 10, departmentId = DepartmentId }, withCsrf: false);
+        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Intro", credits = 10 }, withCsrf: false);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await QueryAsync(db => db.Courses.CountAsync())).ShouldBe(0);
@@ -236,7 +288,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
             await db.SaveChangesAsync();
         }
 
-        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Intro", credits = 10, departmentId = DepartmentId });
+        using var response = await client.PostAsync("/api/courses", new { code = "CS101", title = "Intro", credits = 10 });
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         (await BodyAsync(response)).GetProperty("code").GetString().ShouldBe("course_director.required");
@@ -255,9 +307,9 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         using var response = await client.PostAsync($"/api/courses/{courseId}/offerings", new
         {
             academicYear = "2025/26",
-            term = "Term 1",
-            startDate = "2025-09-01",
-            endDate = "2026-01-31",
+            term = "Semester 1",
+            startDate = "2024-01-01", // dates are calculated from the semester: anything sent is ignored
+            endDate = "2024-02-02",
             courseDirectorId = Guid.NewGuid(), // never taken from the body
         });
 
@@ -266,11 +318,27 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         var offeringId = body.GetProperty("id").GetGuid();
         body.GetProperty("courseCode").GetString().ShouldBe("CS101");
         body.GetProperty("academicYear").GetString().ShouldBe("2025/26");
-        body.GetProperty("startDate").GetString().ShouldBe("2025-09-01");
+        body.GetProperty("term").GetString().ShouldBe("Semester 1");
+        body.GetProperty("startDate").GetString().ShouldBe("2025-09-15");
+        body.GetProperty("endDate").GetString().ShouldBe("2025-12-15");
+        body.GetProperty("passingGrade").GetDecimal().ShouldBe(50m);
+        body.GetProperty("weekCount").GetInt32().ShouldBe(12);
+        var weeks = body.GetProperty("weeks");
+        weeks.GetArrayLength().ShouldBe(12);
+        weeks[0].GetProperty("number").GetInt32().ShouldBe(1);
+        weeks[0].GetProperty("startDate").GetString().ShouldBe("2025-09-15");
+        weeks[0].GetProperty("endDate").GetString().ShouldBe("2025-09-21");
+        weeks[11].GetProperty("number").GetInt32().ShouldBe(12);
+        weeks[11].GetProperty("startDate").GetString().ShouldBe("2025-12-01");
+        weeks[11].GetProperty("endDate").GetString().ShouldBe("2025-12-07");
 
         var offering = await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync());
         offering.CourseDirectorId.ShouldBe(directorId);
         offering.CourseId.ShouldBe(courseId);
+        offering.StartDate.ShouldBe(new DateOnly(2025, 9, 15));
+        offering.EndDate.ShouldBe(new DateOnly(2025, 12, 15));
+        offering.PassingGrade.ShouldBe(50m);
+        offering.WeekCount.ShouldBe(12);
 
         // The row the S5 link needs, valid now, keyed by the OFFERING (scope_id), assigned by the director.
         var row = await CourseRoleRowAsync(directorId, RoleNames.CourseDirector, offeringId);
@@ -325,58 +393,205 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         var (client, _) = await NewDirectorAsync();
         using var c = client;
         var courseId = await CreateCourseAsync(client);
-        await CreateOfferingAsync(client, courseId, "2025/26", "Term 1");
+        await CreateOfferingAsync(client, courseId, "2025/26", "Semester 1");
 
         using var duplicate = await client.PostAsync($"/api/courses/{courseId}/offerings",
-            new { academicYear = "2025/26", term = "Term 1", startDate = "2025-09-01", endDate = "2026-01-31" });
+            new { academicYear = "2025/26", term = "Semester 1" });
         duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await BodyAsync(duplicate)).GetProperty("code").GetString().ShouldBe("offering.exists");
 
-        await CreateOfferingAsync(client, courseId, "2025/26", "Term 2");
-        await CreateOfferingAsync(client, courseId, "2026/27", "Term 1");
+        await CreateOfferingAsync(client, courseId, "2025/26", "Semester 2");
+        await CreateOfferingAsync(client, courseId, "2026/27", "Semester 1");
         (await QueryAsync(db => db.CourseOfferings.CountAsync())).ShouldBe(3);
         (await QueryAsync(db => db.UserRoles.CountAsync(r => r.ScopeType == ScopeType.Course))).ShouldBe(3);
     }
 
-    [DbTheory]
-    [InlineData("2025/27", "Term 1", "2025-09-01", "2026-01-31")] // not consecutive
-    [InlineData("25/26", "Term 1", "2025-09-01", "2026-01-31")]
-    [InlineData("2025-26", "Term 1", "2025-09-01", "2026-01-31")]
-    [InlineData(null, "Term 1", "2025-09-01", "2026-01-31")]
-    [InlineData("2025/26", null, "2025-09-01", "2026-01-31")]
-    [InlineData("2025/26", "", "2025-09-01", "2026-01-31")]
-    [InlineData("2025/26", "A term name that is too long", "2025-09-01", "2026-01-31")]
-    [InlineData("2025/26", "Term 1", "2026-02-01", "2026-01-31")] // ends before it starts
-    [InlineData("2025/26", "Term 1", null, "2026-01-31")]
-    [InlineData("2025/26", "Term 1", "2025-09-01", null)]
-    public async Task Invalid_offering_fields_are_400(string? academicYear, string? term, string? startDate, string? endDate)
+    [DbFact]
+    public async Task Invalid_offering_fields_are_400()
     {
         var (client, _) = await NewDirectorAsync();
         using var c = client;
         var courseId = await CreateCourseAsync(client);
 
-        using var response = await client.PostAsync($"/api/courses/{courseId}/offerings", new { academicYear, term, startDate, endDate });
+        var rows = new (string? AcademicYear, string? Term, double? PassingGrade)[]
+        {
+            ("2025/27", "Semester 1", null), // not consecutive
+            ("25/26", "Semester 1", null),
+            ("2025-26", "Semester 1", null),
+            (null, "Semester 1", null),
+            ("2025/26", null, null),
+            ("2025/26", "", null),
+            ("2025/26", "Term 1", null), // the old free-text term is gone
+            ("2025/26", "Semester 3", null),
+            ("2025/26", "semester 1", null),
+            ("2025/26", "A term name that is too long", null),
+            ("2025/26", "Semester 1", -1.0),
+            ("2025/26", "Semester 1", 100.5),
+            ("2025/26", "Semester 1", 50.123),
+        };
+        foreach (var (academicYear, term, passingGrade) in rows)
+        {
+            var row = $"academicYear={academicYear ?? "null"}, term={term ?? "null"}, passingGrade={passingGrade?.ToString(CultureInfo.InvariantCulture) ?? "null"}";
+            using var response = await client.PostAsync($"/api/courses/{courseId}/offerings", new { academicYear, term, passingGrade });
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await QueryAsync(db => db.CourseOfferings.CountAsync())).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await QueryAsync(db => db.CourseOfferings.CountAsync())).ShouldBe(0, row);
+        }
     }
 
     [DbFact]
-    public async Task Another_directors_course_and_an_unknown_course_both_answer_404()
+    public async Task Semester_2_runs_from_15_January_to_15_April_of_the_second_year_and_may_set_its_own_passing_grade()
+    {
+        var (client, _) = await NewDirectorAsync();
+        using var c = client;
+        var courseId = await CreateCourseAsync(client);
+
+        using var response = await client.PostAsync($"/api/courses/{courseId}/offerings",
+            new { academicYear = "2026/27", term = "Semester 2", passingGrade = 65.5 });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var body = await BodyAsync(response);
+        body.GetProperty("startDate").GetString().ShouldBe("2027-01-15");
+        body.GetProperty("endDate").GetString().ShouldBe("2027-04-15");
+        body.GetProperty("passingGrade").GetDecimal().ShouldBe(65.5m);
+        (await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync())).PassingGrade.ShouldBe(65.5m);
+    }
+
+    // ---------- passing grade ----------
+
+    [DbFact]
+    public async Task The_director_changes_the_passing_grade_and_it_is_audited_with_old_and_new_value()
+    {
+        var (client, directorId) = await NewDirectorAsync();
+        using var c = client;
+        var offeringId = await CreateOfferingAsync(client, await CreateCourseAsync(client));
+
+        using var response = await client.SendAsync(Patch, $"/api/director/offerings/{offeringId}/passing-grade", new { passingGrade = 62.5 });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(response)).GetProperty("passingGrade").GetDecimal().ShouldBe(62.5m);
+        (await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync())).PassingGrade.ShouldBe(62.5m);
+        var audit = await QueryAsync(db => db.AuditLogs.AsNoTracking().SingleAsync(a => a.Action == AuditActions.OfferingPassingGradeChange));
+        audit.UserId.ShouldBe(directorId);
+        audit.EntityId.ShouldBe(offeringId.ToString());
+        JsonDocument.Parse(audit.NewValues!).RootElement.GetProperty("passingGrade").GetDecimal().ShouldBe(62.5m);
+        JsonDocument.Parse(audit.OldValues!).RootElement.GetProperty("passingGrade").GetDecimal().ShouldBe(50m);
+    }
+
+    [DbFact]
+    public async Task An_invalid_passing_grade_is_400_and_changes_nothing()
+    {
+        var (client, _) = await NewDirectorAsync();
+        using var c = client;
+        var offeringId = await CreateOfferingAsync(client, await CreateCourseAsync(client));
+
+        foreach (var passingGrade in new double?[] { -1.0, 100.01, 33.333, null })
+        {
+            var row = $"passingGrade={passingGrade?.ToString(CultureInfo.InvariantCulture) ?? "null"}";
+            using var response = await client.SendAsync(Patch, $"/api/director/offerings/{offeringId}/passing-grade", new { passingGrade });
+
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync())).PassingGrade.ShouldBe(50m, row);
+            (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.OfferingPassingGradeChange))).ShouldBe(0, row);
+        }
+    }
+
+    [DbFact]
+    public async Task Another_director_gets_404_for_the_passing_grade_of_an_offering_they_do_not_direct()
     {
         var (owner, _) = await NewDirectorAsync();
         using var ownerClient = owner;
         var (other, _) = await NewDirectorAsync("director.two@example.edu");
         using var otherClient = other;
+        var offeringId = await CreateOfferingAsync(ownerClient, await CreateCourseAsync(ownerClient));
+
+        using var foreign = await otherClient.SendAsync(Patch, $"/api/director/offerings/{offeringId}/passing-grade", new { passingGrade = 10 });
+        using var unknown = await otherClient.SendAsync(Patch, $"/api/director/offerings/{Guid.NewGuid()}/passing-grade", new { passingGrade = 10 });
+
+        foreign.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        unknown.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync())).PassingGrade.ShouldBe(50m);
+    }
+
+    [DbFact]
+    public async Task Changing_the_passing_grade_without_a_csrf_token_is_400()
+    {
+        var (client, _) = await NewDirectorAsync();
+        using var c = client;
+        var offeringId = await CreateOfferingAsync(client, await CreateCourseAsync(client));
+
+        using var response = await client.SendAsync(Patch, $"/api/director/offerings/{offeringId}/passing-grade", new { passingGrade = 10 }, withCsrf: false);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [DbFact]
+    public async Task A_course_of_another_department_and_an_unknown_course_both_answer_404()
+    {
+        var (owner, _) = await NewDirectorAsync();
+        using var ownerClient = owner;
+        var otherDepartment = await SeedDepartmentAsync("EE");
+        var (other, otherId) = await NewDirectorAsync("director.two@example.edu");
+        using var otherClient = other;
+        await SetDepartmentAsync(otherId, otherDepartment);
         var courseId = await CreateCourseAsync(ownerClient);
-        var body = new { academicYear = "2025/26", term = "Term 1", startDate = "2025-09-01", endDate = "2026-01-31" };
+        var body = new { academicYear = "2025/26", term = "Semester 1" };
 
         using var foreign = await otherClient.PostAsync($"/api/courses/{courseId}/offerings", body);
         using var unknown = await otherClient.PostAsync($"/api/courses/{Guid.NewGuid()}/offerings", body);
 
         foreign.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await BodyAsync(foreign)).GetProperty("code").GetString().ShouldBe("course.not_found");
         unknown.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        (await QueryAsync(db => db.CourseOfferings.CountAsync())).ShouldBe(0);
+        (await QueryAsync(db => db.CourseOfferings.CountAsync(o => o.CourseId == courseId))).ShouldBe(0);
+    }
+
+    [DbFact]
+    public async Task A_director_of_the_same_department_adds_an_offering_to_a_course_they_did_not_create_and_becomes_its_director()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var (owner, ownerId) = await NewDirectorAsync($"director.owner.{suffix}@example.edu");
+        using var ownerClient = owner;
+        var (colleague, colleagueId) = await NewDirectorAsync($"director.colleague.{suffix}@example.edu");
+        using var colleagueClient = colleague;
+        var courseId = await CreateCourseAsync(ownerClient, $"SD{suffix}".ToUpperInvariant());
+
+        using var response = await colleagueClient.PostAsync($"/api/courses/{courseId}/offerings",
+            new { academicYear = "2026/27", term = "Semester 1" });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var offeringId = (await BodyAsync(response)).GetProperty("id").GetGuid();
+        var offering = await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync(o => o.Id == offeringId));
+        offering.CourseId.ShouldBe(courseId);
+        offering.CourseDirectorId.ShouldBe(colleagueId);
+        offering.CourseDirectorId.ShouldNotBe(ownerId);
+        (await CourseRoleRowAsync(colleagueId, RoleNames.CourseDirector, offeringId)).IsValidAt(Factory.Clock.UtcNow).ShouldBeTrue();
+
+        // The colleague sees it in their own list; the creator (who is not its director) does not.
+        var mine = await BodyAsync(await colleagueClient.GetAsync("/api/director/offerings?pageSize=100"));
+        mine.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ShouldContain(offeringId);
+        var owners = await BodyAsync(await ownerClient.GetAsync("/api/director/offerings?pageSize=100"));
+        owners.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ShouldNotContain(offeringId);
+    }
+
+    [DbFact]
+    public async Task A_director_of_another_department_gets_404_and_no_offering_is_stored()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var (owner, _) = await NewDirectorAsync($"director.owner.{suffix}@example.edu");
+        using var ownerClient = owner;
+        var otherDepartment = await SeedDepartmentAsync($"X{suffix}"[..9]);
+        var (outsider, outsiderId) = await NewDirectorAsync($"director.outsider.{suffix}@example.edu");
+        using var outsiderClient = outsider;
+        await SetDepartmentAsync(outsiderId, otherDepartment);
+        var courseId = await CreateCourseAsync(ownerClient, $"OD{suffix}".ToUpperInvariant());
+
+        using var response = await outsiderClient.PostAsync($"/api/courses/{courseId}/offerings",
+            new { academicYear = "2026/27", term = "Semester 1" });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await BodyAsync(response)).GetProperty("code").GetString().ShouldBe("course.not_found");
+        (await QueryAsync(db => db.CourseOfferings.CountAsync(o => o.CourseId == courseId))).ShouldBe(0);
     }
 
     [DbFact]
@@ -387,7 +602,7 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         var courseId = await CreateCourseAsync(client);
 
         using var response = await client.PostAsync($"/api/courses/{courseId}/offerings",
-            new { academicYear = "2025/26", term = "Term 1", startDate = "2025-09-01", endDate = "2026-01-31" }, withCsrf: false);
+            new { academicYear = "2025/26", term = "Semester 1" }, withCsrf: false);
 
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await QueryAsync(db => db.CourseOfferings.CountAsync())).ShouldBe(0);
@@ -404,8 +619,8 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
         using var twoClient = two;
         var courseOne = await CreateCourseAsync(oneClient, "CS101");
         var courseTwo = await CreateCourseAsync(twoClient, "CS202");
-        var first = await CreateOfferingAsync(oneClient, courseOne, "2025/26", "Term 1");
-        var second = await CreateOfferingAsync(oneClient, courseOne, "2026/27", "Term 1");
+        var first = await CreateOfferingAsync(oneClient, courseOne, "2025/26", "Semester 1");
+        var second = await CreateOfferingAsync(oneClient, courseOne, "2026/27", "Semester 1");
         var foreign = await CreateOfferingAsync(twoClient, courseTwo);
 
         var mine = await BodyAsync(await oneClient.GetAsync("/api/director/offerings"));
@@ -466,9 +681,10 @@ public sealed class CoursesTests(TestDatabaseFixture database) : CourseTestBase(
     /// <summary>Every Course Director route of S7 (method, url, body).</summary>
     internal static (HttpMethod Method, string Url, object? Body)[] DirectorRoutes(Guid courseId, Guid offeringId, Guid someUser) =>
     [
-        (HttpMethod.Post, "/api/courses", new { code = "ZZ999", title = "Z", credits = 10, departmentId = Guid.NewGuid() }),
-        (HttpMethod.Post, $"/api/courses/{courseId}/offerings", new { academicYear = "2030/31", term = "Term 1", startDate = "2030-09-01", endDate = "2031-01-31" }),
+        (HttpMethod.Post, "/api/courses", new { code = "ZZ999", title = "Z", credits = 10 }),
+        (HttpMethod.Post, $"/api/courses/{courseId}/offerings", new { academicYear = "2030/31", term = "Semester 1" }),
         (HttpMethod.Get, "/api/director/offerings", null),
+        (HttpMethod.Patch, $"/api/director/offerings/{offeringId}/passing-grade", new { passingGrade = 70 }),
         (HttpMethod.Get, "/api/staff-directory", null),
         (HttpMethod.Get, $"/api/offerings/{offeringId}/staff", null),
         (HttpMethod.Post, $"/api/offerings/{offeringId}/staff", new { userId = someUser, role = "TA" }),

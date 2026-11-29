@@ -127,6 +127,7 @@ internal static class PrivilegeMatrix
         new(Get, "/api/director/offerings", MatrixBody.None, "UFFFAFF"),
         new(Get, "/api/staff-directory", MatrixBody.None, "UFFFAFF"),
         new(Get, "/api/director/offerings/{o}/assignments", MatrixBody.None, "UFFFAFF", "UFFFNFF"), // CD only, scope ViewSubmissions; a CD not linked = 404 (D98)
+        new(Patch, "/api/director/offerings/{o}/passing-grade", MatrixBody.Json, DirectorOnlyIn, DirectorOnlyOut), // CD of THIS offering only (scope AssignStaff)
         new(Get, "/api/departments", MatrixBody.None, "UFFFAFA"), // CourseDirector or SystemAdmin
 
         // ---- the caller's own offerings, submissions and grades ----
@@ -139,6 +140,11 @@ internal static class PrivilegeMatrix
         // ---- Students Admin (no course content; the offering id is only checked to exist) ----
         new(Get, "/api/students-admin/offerings", MatrixBody.None, StudentsAdminOnly),
         new(Get, "/api/students-admin/students", MatrixBody.None, StudentsAdminOnly),
+        new(Get, "/api/students-admin/students/accounts", MatrixBody.None, StudentsAdminOnly),
+        new(Post, "/api/students-admin/students/accounts", MatrixBody.Json, StudentsAdminOnly),
+        new(Patch, "/api/students-admin/students/accounts/{x}", MatrixBody.Json, StudentsAdminOnly),
+        new(Post, "/api/students-admin/students/accounts/{x}/temporary-password", MatrixBody.Json, StudentsAdminOnly),
+        new(Post, "/api/students-admin/students/accounts/{x}/sessions/revoke", MatrixBody.Json, StudentsAdminOnly),
         new(Get, "/api/students-admin/offerings/{o}/enrolments", MatrixBody.None, StudentsAdminOnly),
         new(Post, "/api/students-admin/offerings/{o}/enrolments", MatrixBody.Json, StudentsAdminOnly),
         new(Patch, "/api/students-admin/enrolments/{x}", MatrixBody.Json, StudentsAdminOnly),
@@ -152,6 +158,7 @@ internal static class PrivilegeMatrix
         // ---- course content: staff (TA, Lecturer) ----
         new(Post, "/api/offerings/{o}/materials", MatrixBody.Multipart, StaffOnlyIn, StaffOnlyOut),
         new(Delete, "/api/offerings/{o}/materials/{x}", MatrixBody.None, StaffOnlyIn, StaffOnlyOut),
+        new(Patch, "/api/offerings/{o}/materials/{x}/visibility", MatrixBody.Json, StaffOnlyIn, StaffOnlyOut), // hide / show: TA, Lecturer (a CD gets 403)
         new(Post, "/api/offerings/{o}/assignments", MatrixBody.Json, StaffOnlyIn, StaffOnlyOut),
         new(Put, "/api/offerings/{o}/assignments/{x}", MatrixBody.Json, StaffOnlyIn, StaffOnlyOut),
         new(Post, "/api/offerings/{o}/announcements", MatrixBody.Json, StaffOnlyIn, StaffOnlyOut),
@@ -163,8 +170,8 @@ internal static class PrivilegeMatrix
         new(Get, "/api/offerings/{o}/submissions/{x}/download", MatrixBody.None, "UFAAAFF", "UNNNNFF"),
         new(Put, "/api/offerings/{o}/submissions/{x}/grade", MatrixBody.Json, StaffOnlyIn, StaffOnlyOut),        // draft: TA, Lecturer
         new(Patch, "/api/offerings/{o}/submissions/{x}/grade", MatrixBody.Json, DirectorOnlyIn, DirectorOnlyOut), // edit: CD only
-        new(Post, "/api/offerings/{o}/submissions/{x}/grade/publish", MatrixBody.Json, LecturerOnlyIn, LecturerOnlyOut),
         new(Post, "/api/offerings/{o}/assignments/{x}/grades/publish", MatrixBody.Json, LecturerOnlyIn, LecturerOnlyOut),
+        new(Get, "/api/offerings/{o}/gradebook", MatrixBody.None, "UFAAAFF", "UFNNNFF"), // TA, Lecturer, CD (GradebookReader + ViewGradebook); a student is 403 even out of scope (coarse policy)
 
         // ---- staffing (Course Director of the offering) ----
         new(Get, "/api/offerings/{o}/staff", MatrixBody.None, DirectorOnlyIn, DirectorOnlyOut),

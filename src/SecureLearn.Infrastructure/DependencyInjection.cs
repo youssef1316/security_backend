@@ -56,6 +56,7 @@ public static class DependencyInjection
         services.AddScoped<ICourseAccessService, CourseAccessService>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<ICourseDirectorGateway, CourseDirectorGateway>();
+        services.AddScoped<IOfferingHandoverGateway, OfferingHandoverGateway>();
         services.AddScoped<IStaffAssignmentGateway, StaffAssignmentGateway>();
         services.AddScoped<IEnrolmentGateway, EnrolmentGateway>();
         services.AddScoped<IReferenceDataGateway, ReferenceDataGateway>();
@@ -65,6 +66,8 @@ public static class DependencyInjection
         services.AddScoped<IMyOfferingsGateway, MyOfferingsGateway>();
         services.AddScoped<ISubmissionGateway, SubmissionGateway>();
         services.AddScoped<IGradeGateway, GradeGateway>();
+        services.AddScoped<IGradebookGateway, GradebookGateway>();
+        services.AddScoped<ICompletionGateway, CompletionGateway>();
         services.AddScoped<ISecurityReportGateway, SecurityReportGateway>();
         services.AddScoped<IAccessReportGateway, AccessReportGateway>();
         services.AddFileStorage();

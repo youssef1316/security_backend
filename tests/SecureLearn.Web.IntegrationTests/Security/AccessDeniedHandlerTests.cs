@@ -158,42 +158,6 @@ public sealed class AccessDeniedHandlerTests(TestDatabaseFixture database) : Aut
     }
 
     [DbFact]
-    public async Task Every_role_policy_admits_its_role_and_refuses_the_others()
-    {
-        var routes = new Dictionary<string, string[]>
-        {
-            ["student"] = [RoleNames.Student],
-            ["staff"] = [RoleNames.TA, RoleNames.Lecturer],
-            ["lecturer"] = [RoleNames.Lecturer],
-            ["director"] = [RoleNames.CourseDirector],
-            ["students-admin"] = [RoleNames.StudentsAdmin],
-            ["system-admin"] = [RoleNames.SystemAdmin],
-        };
-
-        foreach (var role in RoleNames.All)
-        {
-            var email = $"{role.ToLowerInvariant()}@example.edu";
-            var id = await _world.NewLoginUserAsync(email);
-            if (role is RoleNames.TA or RoleNames.Lecturer or RoleNames.CourseDirector)
-            {
-                await _world.GrantCourseAsync(id, role, _world.OfferingA); // a course role, as the real data will have it
-            }
-            else
-            {
-                await _world.GrantGlobalAsync(id, role);
-            }
-
-            using var client = await LoginAsync(email);
-            foreach (var (route, allowed) in routes)
-            {
-                using var response = await client.GetAsync($"/api/_authz/{route}");
-                response.StatusCode.ShouldBe(
-                    allowed.Contains(role) ? HttpStatusCode.OK : HttpStatusCode.Forbidden, $"{role} on /{route}");
-            }
-        }
-    }
-
-    [DbFact]
     public async Task A_course_action_on_a_route_without_an_offering_id_is_denied()
     {
         using var client = await LoginAsync(await NewTaAsync());

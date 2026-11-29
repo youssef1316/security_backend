@@ -21,14 +21,14 @@ internal static class ExpectedMatrix
         [RoleNames.TA] =
         [
             CourseAction.ViewContent, CourseAction.UploadMaterial, CourseAction.CreateAssignment,
-            CourseAction.ViewSubmissions, CourseAction.AssignGrade, CourseAction.ManageAnnouncements,
+            CourseAction.ViewSubmissions, CourseAction.AssignGrade, CourseAction.ManageAnnouncements, CourseAction.ViewGradebook,
         ],
         [RoleNames.Lecturer] =
         [
             CourseAction.ViewContent, CourseAction.UploadMaterial, CourseAction.CreateAssignment,
-            CourseAction.ViewSubmissions, CourseAction.AssignGrade, CourseAction.PublishGrade, CourseAction.ManageAnnouncements,
+            CourseAction.ViewSubmissions, CourseAction.AssignGrade, CourseAction.PublishGrade, CourseAction.ManageAnnouncements, CourseAction.ViewGradebook,
         ],
-        [RoleNames.CourseDirector] = [CourseAction.ViewSubmissions, CourseAction.EditGrade, CourseAction.AssignStaff],
+        [RoleNames.CourseDirector] = [CourseAction.ViewSubmissions, CourseAction.EditGrade, CourseAction.AssignStaff, CourseAction.ViewGradebook],
         [RoleNames.StudentsAdmin] = [],
         [RoleNames.SystemAdmin] = [],
     };

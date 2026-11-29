@@ -12,8 +12,8 @@ namespace SecureLearn.Application.Features.Materials;
 /// Course materials of one offering: list, upload, download, soft delete. The caller's right to the offering is decided
 /// BEFORE these methods run, by <c>[RequireCourseAction]</c> on the route (404 not linked, 403 not allowed).
 /// <para><b>Who sees what:</b> a caller who may upload (TA, Lecturer) is "staff" and sees every material; everyone else who
-/// may view (students, also completed ones) sees only materials whose <c>visible_from</c> has passed. A hidden material
-/// answers 404 on download, exactly like a missing one. A material id of another offering, or a soft-deleted one, is 404 too.</para>
+/// may view (students, also completed ones) sees only materials that are not hidden and whose <c>visible_from</c> has passed.
+/// A hidden or not-yet-visible material answers 404 on download, exactly like a missing one. A material id of another offering, or a soft-deleted one, is 404 too.</para>
 /// </summary>
 public sealed class MaterialService(
     IMaterialGateway gateway,
@@ -78,7 +78,8 @@ public sealed class MaterialService(
         {
             material = CourseMaterial.Upload(
                 offeringId, actorId, title, storageKey, upload.Type.ContentType, upload.Staged.SizeBytes, upload.Staged.Sha256,
-                request.VisibleFrom?.ToUniversalTime()); // Npgsql only accepts offset 0 for timestamptz
+                request.VisibleFrom?.ToUniversalTime(), // Npgsql only accepts offset 0 for timestamptz
+                request.Week, request.Hidden);
         }
         catch
         {
@@ -101,6 +102,8 @@ public sealed class MaterialService(
                     ["sizeBytes"] = material.SizeBytes,
                     ["sha256"] = material.Sha256,
                     ["visibleFrom"] = material.VisibleFrom,
+                    ["weekNumber"] = material.WeekNumber,
+                    ["isHidden"] = material.IsHidden,
                 }));
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
@@ -110,9 +113,47 @@ public sealed class MaterialService(
             throw;
         }
 
-        return Result<MaterialDto>.Ok(new MaterialDto(
-            material.Id, offeringId, material.Title, material.ContentType, material.SizeBytes, material.Sha256,
-            material.VisibleFrom, material.CreatedAt));
+        return Result<MaterialDto>.Ok(ToDto(material));
+    }
+
+    /// <summary>
+    /// TA / Lecturer: hide a material from students or show it again (<c>UploadMaterial</c> on the route, so a Course Director gets 403).
+    /// The file stays in the database and storage. Setting the state it already has is fine (no change, no audit row).
+    /// </summary>
+    public async Task<Result<MaterialDto>> SetVisibilityAsync(Guid offeringId, Guid materialId, SetMaterialVisibilityRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (currentUser.UserId is not { } actorId)
+        {
+            return Result<MaterialDto>.Fail(Errors.Unauthorized());
+        }
+
+        var material = await gateway.FindForUpdateAsync(offeringId, materialId, cancellationToken);
+        if (material is null)
+        {
+            return Result<MaterialDto>.Fail(NotFound());
+        }
+
+        var hidden = request.Hidden!.Value;
+        if (material.IsHidden != hidden)
+        {
+            if (hidden)
+            {
+                material.Hide();
+            }
+            else
+            {
+                material.Show();
+            }
+
+            audit.Add(new AuditEntry(
+                AuditActions.MaterialVisibilityChange, actorId, "material", material.Id.ToString(),
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["offeringId"] = offeringId, ["isHidden"] = material.IsHidden },
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["offeringId"] = offeringId, ["isHidden"] = !material.IsHidden }));
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return Result<MaterialDto>.Ok(ToDto(material));
     }
 
     public async Task<Result<MaterialDownload>> DownloadAsync(Guid offeringId, Guid materialId, CancellationToken cancellationToken)
@@ -175,6 +216,9 @@ public sealed class MaterialService(
     // The database keeps no original filename (no column, no migration): the download name is the title with the extension
     // of the STORED type, so name and content always agree.
     internal static string DownloadName(MaterialFile file) => DownloadFileName.Build(file.Title, file.ContentType, "material");
+
+    private static MaterialDto ToDto(CourseMaterial m) => new(
+        m.Id, m.OfferingId, m.Title, m.ContentType, m.SizeBytes, m.Sha256, m.VisibleFrom, m.CreatedAt, m.WeekNumber, m.IsHidden);
 
     private static Error NotFound() => Errors.NotFound("material.not_found", "The material was not found.");
 }

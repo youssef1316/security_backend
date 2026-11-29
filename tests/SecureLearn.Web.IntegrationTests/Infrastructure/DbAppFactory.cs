@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SecureLearn.Application.Abstractions;
@@ -27,6 +28,8 @@ public sealed class DbAppFactory : AppFactory
         base.ConfigureWebHost(builder);
         builder.ConfigureServices(services =>
         {
+            // Test-only: cheap password hashing keeps the many logins fast. Production keeps the default iteration count.
+            services.Configure<PasswordHasherOptions>(o => o.IterationCount = 1000);
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
             services.AddSingleton<Serilog.Core.ILogEventSink>(Logs);

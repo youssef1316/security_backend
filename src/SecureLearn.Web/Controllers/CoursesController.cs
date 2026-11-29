@@ -15,13 +15,13 @@ namespace SecureLearn.Web.Controllers;
 [Authorize(Policy = Policies.CourseDirector)]
 public sealed class CoursesController(CourseService courses) : ControllerBase
 {
-    /// <summary>Creates a course owned by the signed-in director. 201.</summary>
+    /// <summary>Creates a course owned by the signed-in director, in the director's own profile department. 201; 422 <c>course_director.no_department</c> without one.</summary>
     [HttpPost]
     public async Task<IActionResult> Create(CreateCourseRequest request, CancellationToken cancellationToken) =>
         (await courses.CreateCourseAsync(request, cancellationToken))
         .ToActionResult(this, created => StatusCode(StatusCodes.Status201Created, created));
 
-    /// <summary>Creates an offering (director = the caller) and links the caller to it. 201.</summary>
+    /// <summary>Creates an offering (director = the caller, dates calculated from the semester) and links the caller to it. 201.</summary>
     [HttpPost("{courseId:guid}/offerings")]
     public async Task<IActionResult> CreateOffering(Guid courseId, CreateOfferingRequest request, CancellationToken cancellationToken) =>
         (await courses.CreateOfferingAsync(courseId, request, cancellationToken))

@@ -23,7 +23,10 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
         using var _ = admin;
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One", true, RoleNames.Student);
 
-        using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role });
+        // D103: the CourseDirector role needs a department; the other two take none.
+        var departmentId = await SeedDepartmentAsync();
+        object body = role == RoleNames.CourseDirector ? new { role, departmentId } : new { role };
+        using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", body);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var roles = (await ApiClient.ReadAsync(response)).GetProperty("roles").EnumerateArray().Select(r => r.GetProperty("role").GetString()!).Order().ToList();
@@ -61,25 +64,22 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
         (await again.GetAsync("/api/admin/users")).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
-    [DbTheory]
-    [InlineData("TA")]
-    [InlineData("Lecturer")]
-    [InlineData("Student")]
-    [InlineData("Wizard")]
-    [InlineData("systemadmin")]
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task A_system_admin_cannot_assign_ta_lecturer_student_or_unknown_roles(string? role)
+    [DbFact]
+    public async Task A_system_admin_cannot_assign_ta_lecturer_student_or_unknown_roles()
     {
         using var admin = (await NewAdminAsync()).Client;
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One");
 
-        using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role });
+        foreach (var role in new string?[] { "TA", "Lecturer", "Student", "Wizard", "systemadmin", "", null })
+        {
+            var row = $"role={role ?? "null"}";
+            using var response = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role });
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty("role", out _).ShouldBeTrue();
-        (await RoleRowCountAsync(memberId)).ShouldBe(0); // nothing was written
-        (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.RoleAssign))).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty("role", out _).ShouldBeTrue(row);
+            (await RoleRowCountAsync(memberId)).ShouldBe(0, row); // nothing was written
+            (await QueryAsync(db => db.AuditLogs.CountAsync(a => a.Action == AuditActions.RoleAssign))).ShouldBe(0, row);
+        }
     }
 
     [DbFact]
@@ -89,9 +89,10 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
         var memberId = await TestAccounts.CreateAsync(Factory, "member@example.edu", TestAccounts.StrongPassword, "Member One");
         var offId = await TestAccounts.CreateAsync(Factory, "off@example.edu", TestAccounts.StrongPassword, "Off Person", active: false);
 
-        (await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector" })).StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var twice = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector" });
-        using var inactive = await admin.PostAsync($"/api/admin/users/{offId}/roles", new { role = "CourseDirector" });
+        var departmentId = await SeedDepartmentAsync();
+        (await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector", departmentId })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var twice = await admin.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector", departmentId });
+        using var inactive = await admin.PostAsync($"/api/admin/users/{offId}/roles", new { role = "CourseDirector", departmentId });
 
         twice.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         inactive.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -129,7 +130,8 @@ public sealed class AdminRolesTests(TestDatabaseFixture database) : AdminTestBas
         // The user no longer lists the role, and can be given it again (the same row is reused: one row only).
         var list = await ApiClient.ReadAsync(await adminClient.GetAsync("/api/admin/users?q=director"));
         list.GetProperty("items")[0].GetProperty("roles").GetArrayLength().ShouldBe(0);
-        (await adminClient.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector" })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        var departmentId = await SeedDepartmentAsync();
+        (await adminClient.PostAsync($"/api/admin/users/{memberId}/roles", new { role = "CourseDirector", departmentId })).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await RoleRowCountAsync(memberId)).ShouldBe(1);
         (await QueryAsync(db => db.UserRoles.AsNoTracking().SingleAsync(r => r.UserId == memberId))).ValidUntil.ShouldBeNull();
     }

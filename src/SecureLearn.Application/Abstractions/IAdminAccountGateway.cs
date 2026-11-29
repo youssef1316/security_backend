@@ -15,6 +15,19 @@ public interface IAdminAccountGateway
     /// <summary>One page of accounts (not deleted), newest first. <paramref name="search"/> matches email, name or university id.</summary>
     Task<PagedResult<AdminUserDto>> ListAsync(string? search, int page, int pageSize, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Same page as <see cref="ListAsync"/>, but ONLY student accounts (see <see cref="IsStudentAccountAsync"/>): the
+    /// Students Admin's view (D101).
+    /// </summary>
+    Task<PagedResult<AdminUserDto>> ListStudentAccountsAsync(string? search, int page, int pageSize, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// True when the user (not deleted, active or not) holds the GLOBAL Student role right now and NO other role of any
+    /// kind: no TA / Lecturer / CourseDirector / StudentsAdmin / SystemAdmin, global or course-scoped, and no such row that
+    /// has not ended yet (a row that starts in the future counts, so a pending staff grant is never mistaken for a student).
+    /// </summary>
+    Task<bool> IsStudentAccountAsync(Guid userId, CancellationToken cancellationToken);
+
     Task<AdminUserDto?> GetAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>The account's current editable facts, or null when it does not exist (or is soft-deleted).</summary>
@@ -37,6 +50,9 @@ public interface IAdminAccountGateway
 
     /// <summary>Changes the profile fields (tracked, not saved). Conflict when the university id belongs to someone else.</summary>
     Task<Result> UpdateProfileAsync(Guid userId, string fullName, string? universityId, Guid? departmentId, CancellationToken cancellationToken);
+
+    /// <summary>Moves the profile to the (existing, not deleted) department. Tracked, not saved. The caller has already checked that the department exists.</summary>
+    Task SetDepartmentAsync(Guid userId, Guid departmentId, CancellationToken cancellationToken);
 
     /// <summary>Turns the account on or off (tracked, not saved). Deactivating also renews the security stamp.</summary>
     Task SetActiveAsync(Guid userId, bool isActive, CancellationToken cancellationToken);

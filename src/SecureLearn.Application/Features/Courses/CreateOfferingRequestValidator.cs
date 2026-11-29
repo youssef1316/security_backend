@@ -1,4 +1,5 @@
 using FluentValidation;
+using SecureLearn.Domain.Common;
 using SecureLearn.Domain.Entities;
 
 namespace SecureLearn.Application.Features.Courses;
@@ -9,14 +10,9 @@ internal sealed class CreateOfferingRequestValidator : AbstractValidator<CreateO
     {
         RuleFor(x => x.AcademicYear).NotEmpty()
             .Must(CourseOffering.IsValidAcademicYear).WithMessage("'Academic Year' must be consecutive years like 2025/26.");
-        RuleFor(x => x.Term).NotEmpty().MaximumLength(CourseOffering.TermMaxLength)
-            .Matches("^[A-Za-z0-9 ._-]+$").WithMessage("'Term' may only contain letters, digits, spaces, '.', '_' and '-'.");
-        RuleFor(x => x.StartDate).NotNull();
-        RuleFor(x => x.EndDate).NotNull();
-        // A separate rule: a When() on the NotNull chain above would also switch NotNull off.
-        RuleFor(x => x.EndDate)
-            .GreaterThanOrEqualTo(x => x.StartDate)
-            .When(x => x.StartDate is not null && x.EndDate is not null)
-            .WithMessage("'End Date' must not be before 'Start Date'.");
+        // Allow-list: exactly the two fixed semesters (their dates are calculated, so no free text is accepted).
+        RuleFor(x => x.Term).NotEmpty()
+            .Must(term => Semester.IsValid(term?.Trim())).WithMessage($"'Term' must be '{Semester.Semester1}' or '{Semester.Semester2}'.");
+        RuleFor(x => x.PassingGrade).Must(g => g is null || PassingGradeRules.IsValid(g.Value)).WithMessage(PassingGradeRules.Message);
     }
 }

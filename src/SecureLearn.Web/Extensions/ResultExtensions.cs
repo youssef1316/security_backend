@@ -6,7 +6,7 @@ namespace SecureLearn.Web.Extensions;
 
 /// <summary>
 /// Turns a service <see cref="Result"/> into an HTTP response. Controllers stay thin: bind, call the service,
-/// return <c>result.ToActionResult(this)</c>. Validation 400, Unauthorized 401, Forbidden 403, NotFound 404, Conflict 409.
+/// return <c>result.ToActionResult(this)</c>. Validation 400, Unprocessable 422, Unauthorized 401, Forbidden 403, NotFound 404, Conflict 409.
 /// </summary>
 internal static class ResultExtensions
 {
@@ -35,22 +35,24 @@ internal static class ResultExtensions
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(controller);
 
-        if (error.Kind == ErrorKind.Validation)
+        if (error.Kind is ErrorKind.Validation or ErrorKind.Unprocessable)
         {
+            // Same body for both: 400 = the request is malformed, 422 = well-formed but breaks a stored-data rule.
+            var statusCode = error.Kind == ErrorKind.Validation ? StatusCodes.Status400BadRequest : StatusCodes.Status422UnprocessableEntity;
             var fields = error.Fields is null
                 ? new Dictionary<string, string[]>()
                 : error.Fields.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
             var validation = new ValidationProblemDetails(fields)
             {
-                Status = StatusCodes.Status400BadRequest,
+                Status = statusCode,
                 Title = "One or more validation errors occurred.",
-                Type = "https://httpstatuses.io/400",
+                Type = $"https://httpstatuses.io/{statusCode}",
                 Detail = error.Message,
             };
             validation.Extensions["code"] = error.Code;
             // Built by hand (not through ProblemDetailsFactory), so the correlation id is added here.
             validation.Extensions["correlationId"] = CorrelationIdMiddleware.GetOrTraceId(controller.HttpContext);
-            return new ObjectResult(validation) { StatusCode = StatusCodes.Status400BadRequest };
+            return new ObjectResult(validation) { StatusCode = statusCode };
         }
 
         var status = error.Kind switch

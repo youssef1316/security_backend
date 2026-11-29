@@ -15,6 +15,7 @@ public static class Policies
     public const string CourseDirector = nameof(CourseDirector);
     public const string StudentsAdmin = nameof(StudentsAdmin);
     public const string SystemAdmin = nameof(SystemAdmin);
+    public const string GradebookReader = nameof(GradebookReader);   // TA, Lecturer or CourseDirector: the read-only gradebook
     public const string DepartmentReader = nameof(DepartmentReader); // CourseDirector or SystemAdmin: the read-only departments list (D66)
 
     private const string CourseActionPrefix = "CourseAction:";

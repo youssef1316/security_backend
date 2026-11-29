@@ -45,7 +45,6 @@ public sealed class AdminValidatorTests
         List.Validate(new ListUsersQuery(null, page, pageSize)).IsValid.ShouldBe(valid);
 
     [Theory]
-    [InlineData("CourseDirector", true)]
     [InlineData("StudentsAdmin", true)]
     [InlineData("SystemAdmin", true)]
     [InlineData("TA", false)]
@@ -53,6 +52,43 @@ public sealed class AdminValidatorTests
     [InlineData("Student", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void Only_the_three_assignable_roles_pass(string? role, bool valid) =>
-        Assign.Validate(new AssignRoleRequest(role)).IsValid.ShouldBe(valid);
+    public void Only_the_assignable_roles_pass(string? role, bool valid) =>
+        Assign.Validate(new AssignRoleRequest(role)).IsValid.ShouldBe(valid); // CourseDirector also needs a department: see below
+
+    // ---- D103: the department belongs to the CourseDirector role only ----
+
+    [Fact]
+    public void Course_director_needs_a_department()
+    {
+        Assign.Validate(new AssignRoleRequest("CourseDirector", Guid.NewGuid())).IsValid.ShouldBeTrue();
+
+        var missing = Assign.Validate(new AssignRoleRequest("CourseDirector", null));
+        missing.IsValid.ShouldBeFalse();
+        missing.Errors.ShouldContain(e => e.PropertyName == "DepartmentId");
+
+        var empty = Assign.Validate(new AssignRoleRequest("CourseDirector", Guid.Empty));
+        empty.IsValid.ShouldBeFalse();
+        empty.Errors.ShouldContain(e => e.PropertyName == "DepartmentId");
+    }
+
+    [Theory]
+    [InlineData("StudentsAdmin")]
+    [InlineData("SystemAdmin")]
+    public void Other_assignable_roles_must_not_carry_a_department(string role)
+    {
+        Assign.Validate(new AssignRoleRequest(role, null)).IsValid.ShouldBeTrue();
+
+        var result = Assign.Validate(new AssignRoleRequest(role, Guid.NewGuid()));
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldContain(e => e.PropertyName == "DepartmentId");
+    }
+
+    [Fact]
+    public void An_unknown_role_reports_only_the_role_even_with_a_department()
+    {
+        var result = Assign.Validate(new AssignRoleRequest("Wizard", Guid.NewGuid()));
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldAllBe(e => e.PropertyName == "Role");
+    }
 }

@@ -113,7 +113,6 @@ public sealed class SeederTests(TestDatabaseFixture database) : AuthTestBase(dat
         await RunBootstrapAsync(new ListLogger<BootstrapAdminSeeder>(), "Development");
         (await QueryAsync(db => db.Users.CountAsync())).ShouldBe(1);
 
-        await Database.ResetAsync();
         await TestAccounts.SeedRolesAsync(Factory);
         var noEmail = new ListLogger<BootstrapAdminSeeder>();
         var noPassword = new ListLogger<BootstrapAdminSeeder>();
@@ -146,7 +145,6 @@ public sealed class SeederTests(TestDatabaseFixture database) : AuthTestBase(dat
     [DbFact]
     public async Task Startup_seeding_runs_only_when_switched_on()
     {
-        await Database.ResetAsync(); // no roles now
         using var off = new DbAppFactory(Database, new Dictionary<string, string?> { ["Seeding:RunAtStartup"] = "false" });
         using (off.CreateClient())
         {

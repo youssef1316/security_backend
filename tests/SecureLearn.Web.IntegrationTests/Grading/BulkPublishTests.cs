@@ -14,11 +14,13 @@ public sealed class BulkPublishTests(TestDatabaseFixture database) : GradingTest
         var w = await NewWorldAsync();
         var (second, _, _) = await NewEnrolledStudentAsync("stu.two@example.edu", OfferingId);
         var (third, _, _) = await NewEnrolledStudentAsync("stu.three@example.edu", OfferingId);
+        await NewEnrolledStudentAsync("stu.four@example.edu", OfferingId); // never submits: counts as 0, does not block the publish
         var s1 = await SubmitOkAsync(w.Student, OfferingId, w.Assignment);
         var s2 = await SubmitOkAsync(second, OfferingId, w.Assignment, extra: "two");
         var s3 = await SubmitOkAsync(third, OfferingId, w.Assignment, extra: "three");
         await DraftOkAsync(w.Ta, OfferingId, s1, 60);
         await DraftOkAsync(w.Ta, OfferingId, s2, 70);
+        await DraftOkAsync(w.Ta, OfferingId, s3, 80);
 
         using var byTa = await PublishAllAsync(w.Ta, OfferingId, w.Assignment);
         using var byDirector = await PublishAllAsync(Director, OfferingId, w.Assignment);
@@ -32,25 +34,23 @@ public sealed class BulkPublishTests(TestDatabaseFixture database) : GradingTest
         using var all = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
         all.StatusCode.ShouldBe(HttpStatusCode.OK, await all.Content.ReadAsStringAsync());
         var result = await JsonAsync(all);
-        result.GetProperty("publishedCount").GetInt32().ShouldBe(2);
-        result.GetProperty("submissionIds").EnumerateArray().Select(e => e.GetGuid()).Order().ToArray().ShouldBe(new[] { s1, s2 }.Order().ToArray());
+        result.GetProperty("publishedCount").GetInt32().ShouldBe(3);
+        result.GetProperty("submissionIds").EnumerateArray().Select(e => e.GetGuid()).Order().ToArray().ShouldBe(new[] { s1, s2, s3 }.Order().ToArray());
 
         var audit = await AuditRowsAsync(AuditActions.GradePublish);
-        audit.Length.ShouldBe(2);
-        audit.Select(a => a.EntityId).Distinct().Count().ShouldBe(2);
+        audit.Length.ShouldBe(3);
+        audit.Select(a => a.EntityId).Distinct().Count().ShouldBe(3);
         audit.ShouldAllBe(a => a.UserId == w.LecturerId);
         (await StudentGradesAsync(w.Student)).GetProperty("totalCount").GetInt32().ShouldBe(1);
         (await StudentGradesAsync(second)).GetProperty("totalCount").GetInt32().ShouldBe(1);
-        (await StudentGradesAsync(third)).GetProperty("totalCount").GetInt32().ShouldBe(0); // never graded, so nothing to release
-
-        // Again: nothing left to publish (0, not an error). A late draft is picked up by the next run only.
-        using var repeat = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
-        (await JsonAsync(repeat)).GetProperty("publishedCount").GetInt32().ShouldBe(0);
-        (await AuditRowsAsync(AuditActions.GradePublish)).Length.ShouldBe(2);
-        await DraftOkAsync(w.Ta, OfferingId, s3, 80);
-        using var next = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
-        (await JsonAsync(next)).GetProperty("publishedCount").GetInt32().ShouldBe(1);
         (await StudentGradesAsync(third)).GetProperty("totalCount").GetInt32().ShouldBe(1);
+
+        // Again: nothing left to publish (0, not an error) and no second announcement.
+        using var repeat = await PublishAllAsync(w.Lecturer, OfferingId, w.Assignment);
+        repeat.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await JsonAsync(repeat)).GetProperty("publishedCount").GetInt32().ShouldBe(0);
+        (await AuditRowsAsync(AuditActions.GradePublish)).Length.ShouldBe(3);
+        (await AuditRowsAsync(AuditActions.AnnouncementCreate)).ShouldHaveSingleItem();
     }
 
     [DbFact]

@@ -10,7 +10,7 @@ namespace SecureLearn.Web.IntegrationTests.Database;
 /// </summary>
 public static class TestDatabaseSettings
 {
-    /// <summary>The default (and recommended) database the fixture is allowed to wipe.</summary>
+    /// <summary>The default (and recommended) database the tests are allowed to write into.</summary>
     public const string DefaultDatabaseName = "lms_test";
 
     private static readonly Lazy<IConfigurationRoot> Configuration = new(() => new ConfigurationBuilder()
@@ -31,8 +31,8 @@ public static class TestDatabaseSettings
     public static bool IsConfigured => !string.IsNullOrWhiteSpace(Owner) && !string.IsNullOrWhiteSpace(App);
 
     /// <summary>
-    /// The one database the fixture may wipe. Defaults to <c>lms_test</c>; overridden by <c>TestDatabase:Name</c>
-    /// in <c>testsettings.json</c> (currently <c>lms</c>, see design decision D25 - the tests ERASE that database).
+    /// The one database the tests may write into. Defaults to <c>lms_test</c>; overridden by <c>TestDatabase:Name</c>
+    /// in <c>testsettings.json</c> (currently <c>lms</c>, see design decision D25 - the tests write test data into it and never empty it).
     /// </summary>
     public static string RequiredDatabaseName
     {
@@ -45,7 +45,7 @@ public static class TestDatabaseSettings
 
     /// <summary>
     /// Refuses any connection string that does not point at <see cref="RequiredDatabaseName"/>, so a copy-paste
-    /// mistake can never make the tests wipe another database. Throws (the test fails loudly) instead of skipping.
+    /// mistake can never make the tests write into another database. Throws (the test fails loudly) instead of skipping.
     /// </summary>
     public static void EnsureTargetsTestDatabase(string connectionString, string settingName)
     {
@@ -53,7 +53,7 @@ public static class TestDatabaseSettings
         if (!string.Equals(database, RequiredDatabaseName, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"ConnectionStrings:{settingName} must use Database={RequiredDatabaseName} (the tests wipe that database).");
+                $"ConnectionStrings:{settingName} must use Database={RequiredDatabaseName} (the tests write into that database).");
         }
     }
 }

@@ -25,6 +25,7 @@ internal static class AuthorizationExtensions
             AddRolePolicy(options, Policies.CourseDirector, RoleNames.CourseDirector);
             AddRolePolicy(options, Policies.StudentsAdmin, RoleNames.StudentsAdmin);
             AddRolePolicy(options, Policies.SystemAdmin, RoleNames.SystemAdmin);
+            AddRolePolicy(options, Policies.GradebookReader, RoleNames.TA, RoleNames.Lecturer, RoleNames.CourseDirector);
             AddRolePolicy(options, Policies.DepartmentReader, RoleNames.CourseDirector, RoleNames.SystemAdmin);
 
             // One policy per course action: signed in + the database check for the offering in the route.

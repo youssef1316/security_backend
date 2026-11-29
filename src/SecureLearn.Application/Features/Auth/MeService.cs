@@ -25,7 +25,8 @@ public sealed class MeService(
         }
 
         var roles = await accounts.GetRoleAssignmentsAsync(userId, cancellationToken);
-        return Result<MeDto>.Ok(new MeDto(account.Id, account.Email, account.FullName, roles, account.MustChangePassword));
+        return Result<MeDto>.Ok(new MeDto(
+            account.Id, account.Email, account.FullName, roles, account.MustChangePassword, account.DepartmentId, account.DepartmentName));
     }
 
     public async Task<Result> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken cancellationToken)

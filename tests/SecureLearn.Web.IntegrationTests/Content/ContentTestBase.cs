@@ -117,7 +117,8 @@ public abstract class ContentTestBase(TestDatabaseFixture database) : EnrolmentT
     protected static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     protected static MultipartFormDataContent Multipart(
-        string? fileName, byte[]? file, string? title = null, string? visibleFrom = null, string fileField = "file")
+        string? fileName, byte[]? file, string? title = null, string? visibleFrom = null, string fileField = "file",
+        string? week = null, string? hidden = null)
     {
         var content = new MultipartFormDataContent();
         if (title is not null)
@@ -128,6 +129,16 @@ public abstract class ContentTestBase(TestDatabaseFixture database) : EnrolmentT
         if (visibleFrom is not null)
         {
             content.Add(new StringContent(visibleFrom, Encoding.UTF8), "visibleFrom");
+        }
+
+        if (week is not null)
+        {
+            content.Add(new StringContent(week, Encoding.UTF8), "week");
+        }
+
+        if (hidden is not null)
+        {
+            content.Add(new StringContent(hidden, Encoding.UTF8), "hidden");
         }
 
         if (file is not null)
@@ -141,17 +152,19 @@ public abstract class ContentTestBase(TestDatabaseFixture database) : EnrolmentT
     }
 
     protected static async Task<HttpResponseMessage> UploadAsync(
-        ApiClient client, Guid offeringId, string fileName, byte[] bytes, string? title = null, string? visibleFrom = null, bool withCsrf = true)
+        ApiClient client, Guid offeringId, string fileName, byte[] bytes, string? title = null, string? visibleFrom = null, bool withCsrf = true,
+        string? week = null, string? hidden = null)
     {
         // Awaited inside the using: the body must stay alive until the request has been sent.
-        using var content = Multipart(fileName, bytes, title, visibleFrom);
+        using var content = Multipart(fileName, bytes, title, visibleFrom, week: week, hidden: hidden);
         return await client.SendContentAsync(HttpMethod.Post, $"/api/offerings/{offeringId}/materials", content, withCsrf);
     }
 
     /// <summary>Uploads a valid PDF (asserts 201) and returns the material id.</summary>
-    protected static async Task<Guid> UploadPdfOkAsync(ApiClient client, Guid offeringId, string title = "Lecture 1", string? visibleFrom = null)
+    protected static async Task<Guid> UploadPdfOkAsync(
+        ApiClient client, Guid offeringId, string title = "Lecture 1", string? visibleFrom = null, string? week = null, string? hidden = null)
     {
-        using var response = await UploadAsync(client, offeringId, "lecture.pdf", PdfBytes(), title, visibleFrom);
+        using var response = await UploadAsync(client, offeringId, "lecture.pdf", PdfBytes(), title, visibleFrom, week: week, hidden: hidden);
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         return (await ApiClient.ReadAsync(response)).GetProperty("id").GetGuid();
     }

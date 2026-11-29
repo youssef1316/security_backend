@@ -39,6 +39,7 @@ public sealed class EnrolmentSelfGradingTests(TestDatabaseFixture database) : En
         // A director who also holds the Student marker (an odd account, but the rule must hold for it).
         var (directorWhoStudies, directorId) = await NewUserLoggedInAsync("director.two@example.edu", RoleNames.CourseDirector, RoleNames.Student);
         using var client = directorWhoStudies;
+        await SetDepartmentAsync(directorId, DepartmentId); // new courses take the director's profile department
         var offering = await CreateOfferingAsync(client, await CreateCourseAsync(client, "CS202"));
 
         using var own = await EnrolHttpAsync(directorId, offering);

@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
+using SecureLearn.Application.Features.Completion;
 using SecureLearn.Application.Features.Grades;
 using SecureLearn.Domain.Constants;
 using SecureLearn.Domain.Entities;
@@ -15,6 +17,8 @@ public sealed class GradeServiceTests
 
     private readonly IGradeGateway _gateway = Substitute.For<IGradeGateway>();
     private readonly IAssignmentGateway _assignments = Substitute.For<IAssignmentGateway>();
+    private readonly IAnnouncementGateway _announcements = Substitute.For<IAnnouncementGateway>();
+    private readonly ICompletionGateway _completionGateway = Substitute.For<ICompletionGateway>();
     private readonly IAuditLogger _audit = Substitute.For<IAuditLogger>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly ICurrentUser _currentUser = Substitute.For<ICurrentUser>();
@@ -32,7 +36,11 @@ public sealed class GradeServiceTests
         _unitOfWork.TrySaveChangesAsync(Arg.Any<CancellationToken>()).Returns(true);
         _gateway.FindContextAsync(_offering, _submission, Arg.Any<CancellationToken>())
             .Returns(new GradeContext(_submission, _assignment, Guid.NewGuid(), 100m));
-        _service = new GradeService(_gateway, _assignments, _audit, _unitOfWork, _currentUser, _clock);
+        // CompletionService is a plain class (not mockable): the real one runs on a fake gateway that knows no offering, so it does nothing
+        // unless a test teaches it otherwise (its own rules are tested in CompletionServiceTests).
+        var completion = new CompletionService(_completionGateway, _audit, _unitOfWork, _clock);
+        _service = new GradeService(
+            _gateway, _assignments, _announcements, completion, _audit, _unitOfWork, _currentUser, _clock, NullLogger<GradeService>.Instance);
     }
 
     private Grade Draft(decimal mark = 50m) => Grade.Assign(_submission, Guid.NewGuid(), mark, 100m, "fb", Now);
@@ -183,26 +191,16 @@ public sealed class GradeServiceTests
         lost.Error!.Kind.ShouldBe(ErrorKind.Conflict);
     }
 
-    // ---------- publish ----------
+    // ---------- publish all (the only way to publish) ----------
 
-    [Fact]
-    public async Task Publish_needs_a_draft_grade()
-    {
-        Existing(null);
-        var none = await _service.PublishAsync(_offering, _submission, CancellationToken.None);
-        Existing(Published());
-        var twice = await _service.PublishAsync(_offering, _submission, CancellationToken.None);
-
-        none.Error!.Kind.ShouldBe(ErrorKind.NotFound);
-        twice.Error!.Code.ShouldBe("grade.already_published");
-        await NothingWasWrittenAsync();
-    }
-
-    [Fact]
-    public async Task Bulk_publish_is_one_save_with_one_audit_row_per_grade()
-    {
+    private void KnownAssignment(string title = "Essay 1") =>
         _assignments.FindForUpdateAsync(_offering, _assignment, Arg.Any<CancellationToken>())
-            .Returns(Assignment.Create(_offering, "A", null, Now, 100m, _actor));
+            .Returns(Assignment.Create(_offering, title, null, Now, 100m, _actor));
+
+    [Fact]
+    public async Task Bulk_publish_is_one_save_with_one_audit_row_per_grade_plus_the_announcement()
+    {
+        KnownAssignment();
         var drafts = new[] { Draft(), Draft(), Draft() };
         _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns(drafts);
 
@@ -211,14 +209,59 @@ public sealed class GradeServiceTests
         result.Value!.PublishedCount.ShouldBe(3);
         drafts.ShouldAllBe(g => g.IsPublished && g.PublishedBy == _actor);
         _audit.Received(3).Add(Arg.Is<AuditEntry>(a => a.Action == AuditActions.GradePublish));
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        _audit.Received(1).Add(Arg.Is<AuditEntry>(a => a.Action == AuditActions.AnnouncementCreate));
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>()); // grades, announcement and audit rows: one save
     }
 
     [Fact]
-    public async Task Bulk_publish_with_no_drafts_saves_nothing_and_an_unknown_assignment_is_not_found()
+    public async Task Bulk_publish_adds_a_course_wide_announcement_with_no_marks_in_it()
     {
-        _assignments.FindForUpdateAsync(_offering, _assignment, Arg.Any<CancellationToken>())
-            .Returns(Assignment.Create(_offering, "A", null, Now, 100m, _actor));
+        KnownAssignment("Essay 1");
+        _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([Draft(87.5m), Draft(12.25m)]);
+
+        await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
+
+        _announcements.Received(1).Add(Arg.Is<Announcement>(a =>
+            a.OfferingId == _offering // course-wide: every enrolled student sees the same text
+            && a.AuthorId == _actor
+            && a.Title == "Grades published: Essay 1"
+            && a.Body == "Grades for Essay 1 have been published."
+            && !a.Body.Contains("87", StringComparison.Ordinal) && !a.Body.Contains("12.25", StringComparison.Ordinal)
+            && a.PublishedAt == Now));
+    }
+
+    [Fact]
+    public async Task A_long_assignment_title_is_cut_to_fit_the_announcement_title()
+    {
+        KnownAssignment(new string('t', Assignment.TitleMaxLength));
+        _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([Draft()]);
+
+        var result = await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue();
+        _announcements.Received(1).Add(Arg.Is<Announcement>(a => a.Title.Length == Announcement.TitleMaxLength));
+    }
+
+    [Fact]
+    public async Task Bulk_publish_is_refused_with_409_while_a_latest_submission_has_no_grade_and_nothing_is_written()
+    {
+        KnownAssignment();
+        _gateway.CountUngradedLatestSubmissionsAsync(_assignment, Arg.Any<CancellationToken>()).Returns(2);
+        _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([Draft()]);
+
+        var result = await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
+
+        result.Error!.Kind.ShouldBe(ErrorKind.Conflict);
+        result.Error.Code.ShouldBe("grade.ungraded_submissions");
+        _announcements.DidNotReceiveWithAnyArgs().Add(default!);
+        await _gateway.DidNotReceiveWithAnyArgs().ListDraftsForUpdateAsync(default, default);
+        await NothingWasWrittenAsync();
+    }
+
+    [Fact]
+    public async Task Bulk_publish_with_no_drafts_saves_nothing_and_announces_nothing_and_an_unknown_assignment_is_not_found()
+    {
+        KnownAssignment();
         _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([]);
 
         var none = await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
@@ -226,6 +269,31 @@ public sealed class GradeServiceTests
 
         none.Value!.PublishedCount.ShouldBe(0);
         unknown.Error!.Kind.ShouldBe(ErrorKind.NotFound);
+        _announcements.DidNotReceiveWithAnyArgs().Add(default!);
         await NothingWasWrittenAsync();
+    }
+
+    [Fact]
+    public async Task Bulk_publish_runs_the_completion_check_for_the_offering_afterwards()
+    {
+        KnownAssignment();
+        _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([Draft()]);
+
+        await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
+
+        await _completionGateway.Received(1).FindOfferingAsync(_offering, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_failing_completion_check_never_turns_a_saved_publish_into_an_error()
+    {
+        KnownAssignment();
+        _gateway.ListDraftsForUpdateAsync(_assignment, Arg.Any<CancellationToken>()).Returns([Draft()]);
+        _completionGateway.FindOfferingAsync(_offering, Arg.Any<CancellationToken>()).Returns<Task<CompletionOffering?>>(_ => throw new InvalidOperationException("db down"));
+
+        var result = await _service.PublishAllAsync(_offering, _assignment, CancellationToken.None);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value!.PublishedCount.ShouldBe(1);
     }
 }

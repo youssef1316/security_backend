@@ -94,8 +94,6 @@ public sealed class DemoReferenceDataSeederTests(TestDatabaseFixture database) :
     [DbFact]
     public async Task At_startup_it_runs_only_when_seeding_is_on_and_the_environment_is_Development()
     {
-        await Database.ResetAsync();
-
         using (var off = new DbAppFactory(Database, new Dictionary<string, string?> { ["Seeding:RunAtStartup"] = "false" }))
         using (off.CreateClient())
         {

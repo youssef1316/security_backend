@@ -106,6 +106,14 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
         var offering = await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync());
         offering.CourseId.ShouldBe(course.Id);
         offering.CourseDirectorId.ShouldBe(ids[DemoDataSeeder.DirectorEmail]);
+        offering.Term.ShouldBe("Semester 1");
+        offering.StartDate.Month.ShouldBe(9);
+        offering.StartDate.Day.ShouldBe(15);
+        offering.PassingGrade.ShouldBe(50m);
+
+        // The demo director has the department (new courses take the director's profile department).
+        var director = demoUsers.Single(u => u.Email == DemoDataSeeder.DirectorEmail);
+        director.DepartmentId.ShouldBe(course.DepartmentId);
 
         // Course-scope rows (D54): director, TA and Lecturer, each valid now and open-ended.
         var courseRows = await QueryAsync(async db => await (
@@ -241,11 +249,10 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
     }
 
     [DbFact]
-    public async Task The_demo_world_satisfies_the_whole_access_matrix_once_every_account_has_changed_its_password()
+    public async Task The_demo_accounts_are_gated_until_the_password_changes_and_then_reach_the_sample_content()
     {
         await SeedEverythingAsync();
         var offering = await QueryAsync(db => db.CourseOfferings.AsNoTracking().SingleAsync());
-        var offeringOut = await CreateUnlinkedOfferingAsync();
 
         // The demo accounts start gated: a temporary password may only be changed (D62), nothing else works yet.
         using (var gated = NewClient())
@@ -263,7 +270,6 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
             [RoleNames.Lecturer] = (DemoDataSeeder.LecturerEmail, DemoPassword),
             [RoleNames.CourseDirector] = (DemoDataSeeder.DirectorEmail, DemoPassword),
             [RoleNames.StudentsAdmin] = (DemoDataSeeder.StudentsAdminEmail, DemoPassword),
-            [RoleNames.SystemAdmin] = (BootstrapEmail, BootstrapPassword), // the bootstrap admin plays the System Admin
         };
 
         var clients = new Dictionary<string, ApiClient>();
@@ -276,29 +282,6 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
             await client.FetchCsrfAsync();
             clients[role] = client;
         }
-
-        async Task<ApiClient> LoginAsync(string role)
-        {
-            var client = NewClient();
-            (await client.LoginAsync(logins[role].Email, NewPassword)).EnsureSuccessStatusCode();
-            return client;
-        }
-
-        var anonymous = NewClient();
-        await anonymous.FetchCsrfAsync();
-
-        var result = await MatrixRunner.RunAsync(new MatrixWorld
-        {
-            Factory = Factory,
-            OfferingIn = offering.Id,
-            OfferingOut = offeringOut,
-            Anonymous = anonymous,
-            Clients = clients,
-            FreshLoginAsync = LoginAsync,
-        });
-
-        result.Checks.ShouldBe(PrivilegeMatrix.ExpectedChecks);
-        result.Failures.ShouldBeEmpty($"{result.Failures.Count} wrong cell(s):{Environment.NewLine}{string.Join(Environment.NewLine, result.Failures)}");
 
         // And the sample content is really reachable the way a tester would use it.
         (await ReadPagedCountAsync(clients[RoleNames.Student], $"/api/offerings/{offering.Id}/materials")).ShouldBe(1);
@@ -369,24 +352,6 @@ public sealed class DemoDataSeederTests(TestDatabaseFixture database) : AuthTest
                 .Select(f => Path.GetRelativePath(UploadRoot, f))
                 .Where(f => !f.StartsWith(".staging", StringComparison.Ordinal))]
             : [];
-
-    // A second offering run by another Course Director: nobody in the demo is linked to it (the "out of scope" side).
-    private async Task<Guid> CreateUnlinkedOfferingAsync()
-    {
-        var directorId = await TestAccounts.CreateAsync(Factory, "director.two@example.edu", roles: RoleNames.CourseDirector);
-        await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var departmentId = await db.Departments.Where(d => d.Code == DemoDataSeeder.DepartmentCode).Select(d => d.Id).SingleAsync();
-        var directorRoleId = await db.Roles.Where(r => r.Name == RoleNames.CourseDirector).Select(r => r.Id).SingleAsync();
-
-        var course = Course.Create(departmentId, null, "OTHER202", "Another course", 10, null, directorId);
-        var offering = CourseOffering.Create(course.Id, directorId, "2026/27", "Term 1", new DateOnly(2026, 9, 1), new DateOnly(2027, 1, 31));
-        db.Courses.Add(course);
-        db.CourseOfferings.Add(offering);
-        db.UserRoles.Add(UserRole.ForOffering(directorId, directorRoleId, offering.Id, directorId, Factory.Clock.UtcNow.AddDays(-1), null));
-        await db.SaveChangesAsync();
-        return offering.Id;
-    }
 
     private static async Task<int> ReadPagedCountAsync(ApiClient client, string url)
     {

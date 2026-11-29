@@ -17,12 +17,16 @@ public static class AuditActions
     public const string RoleRevoke = "role.revoke";
     public const string CourseCreate = "course.create";
     public const string OfferingCreate = "offering.create";
+    public const string OfferingPassingGradeChange = "offering.passing_grade_change"; // Course Director changed the pass mark
+    public const string OfferingDirectorChange = "offering.director_change"; // System Admin made someone Course Director: an active offering of their department was handed over
     public const string StaffAssign = "staff.assign";         // TA / Lecturer by Course Director
     public const string StaffRevoke = "staff.revoke";         // the same assignment ended (valid_until = now)
     public const string StudentAssign = "student.assign";     // enrolment by Students Admin
     public const string EnrolmentUpdate = "enrolment.update"; // status change by Students Admin (withdraw / complete / re-activate)
+    public const string EnrolmentAutoComplete = "enrolment.auto_complete"; // the system completed the enrolment (semester over, all grades published, total >= passing grade); no acting user
     public const string MaterialUpload = "material.upload";
     public const string MaterialDelete = "material.delete";   // soft delete; the stored file is kept
+    public const string MaterialVisibilityChange = "material.visibility_change"; // staff hid / showed a material
     public const string AssignmentUpdate = "assignment.update";
     public const string AnnouncementCreate = "announcement.create";
     public const string AnnouncementDelete = "announcement.delete";

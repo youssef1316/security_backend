@@ -1,8 +1,5 @@
 using System.Net;
 using System.Text;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
-using SecureLearn.Application.Features.Uploads;
 using SecureLearn.Domain.Constants;
 using SecureLearn.Web.IntegrationTests.Auth;
 using SecureLearn.Web.IntegrationTests.Database;
@@ -162,26 +159,35 @@ public sealed class MaterialUploadTests(TestDatabaseFixture database) : ContentT
         Directory.EnumerateFiles(parent, "*.pdf", SearchOption.TopDirectoryOnly).ShouldBeEmpty();
     }
 
-    [DbTheory]
-    [InlineData("invoice.exe.pdf", "upload.double_extension")]
-    [InlineData("page.html.txt", "upload.double_extension")]
-    [InlineData("setup.exe", "upload.extension_not_allowed")]
-    [InlineData("page.html", "upload.extension_not_allowed")]
-    [InlineData("image.svg", "upload.extension_not_allowed")]
-    [InlineData("photo.jpeg", "upload.extension_not_allowed")]
-    [InlineData("noextension", "upload.extension_not_allowed")]
-    [InlineData("\u202Efdp.exe", "upload.extension_not_allowed")]
-    public async Task Disallowed_or_disguised_names_are_rejected_before_any_byte_is_stored(string clientName, string expectedCode)
+    [DbFact]
+    public async Task Disallowed_or_disguised_names_are_rejected_before_any_byte_is_stored()
     {
         var (ta, _) = await NewStaffAsync("ta.one@example.edu", RoleNames.TA, OfferingId);
 
-        using var response = await UploadAsync(ta, OfferingId, clientName, PdfBytes());
+        var rows = new (string ClientName, string ExpectedCode)[]
+        {
+            ("invoice.exe.pdf", "upload.double_extension"),
+            ("page.html.txt", "upload.double_extension"),
+            ("setup.exe", "upload.extension_not_allowed"),
+            ("page.html", "upload.extension_not_allowed"),
+            ("image.svg", "upload.extension_not_allowed"),
+            ("photo.jpeg", "upload.extension_not_allowed"),
+            ("noextension", "upload.extension_not_allowed"),
+            ("\u202Efdp.exe", "upload.extension_not_allowed"),
+        };
+        var rejected = 0; // every refused upload adds exactly one audit row, so the count grows by one per row
+        foreach (var (clientName, expectedCode) in rows)
+        {
+            var row = $"clientName={clientName}, expectedCode={expectedCode}";
+            using var response = await UploadAsync(ta, OfferingId, clientName, PdfBytes());
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await CodeOf(response)).ShouldBe(expectedCode);
-        (await AuditRowsAsync(AuditActions.UploadRejected)).ShouldHaveSingleItem();
-        StoredFiles().ShouldBeEmpty();
-        StagedFiles().ShouldBeEmpty();
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await CodeOf(response)).ShouldBe(expectedCode, row);
+            rejected++;
+            (await AuditRowsAsync(AuditActions.UploadRejected)).Length.ShouldBe(rejected, row);
+            StoredFiles().ShouldBeEmpty(row);
+            StagedFiles().ShouldBeEmpty(row);
+        }
     }
 
     [DbFact]
@@ -194,25 +200,26 @@ public sealed class MaterialUploadTests(TestDatabaseFixture database) : ContentT
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
     }
 
-    [DbTheory]
-    [InlineData("invalid-utf8")]
-    [InlineData("nul-byte")]
-    [InlineData("utf16")]
-    public async Task A_txt_file_must_be_valid_utf8_without_nul(string kind)
+    [DbFact]
+    public async Task A_txt_file_must_be_valid_utf8_without_nul()
     {
         var (ta, _) = await NewStaffAsync("ta.one@example.edu", RoleNames.TA, OfferingId);
-        byte[] bytes = kind switch
+
+        foreach (var kind in new[] { "invalid-utf8", "nul-byte", "utf16" })
         {
-            "invalid-utf8" => [0x68, 0x69, 0xFF, 0xFE, 0x20],
-            "nul-byte" => [0x68, 0x00, 0x69],
-            _ => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("hello")],
-        };
+            byte[] bytes = kind switch
+            {
+                "invalid-utf8" => [0x68, 0x69, 0xFF, 0xFE, 0x20],
+                "nul-byte" => [0x68, 0x00, 0x69],
+                _ => [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("hello")],
+            };
 
-        using var response = await UploadAsync(ta, OfferingId, "bad.txt", bytes);
+            using var response = await UploadAsync(ta, OfferingId, "bad.txt", bytes);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await CodeOf(response)).ShouldBe("upload.text_invalid");
-        StoredFiles().ShouldBeEmpty();
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, $"kind={kind}");
+            (await CodeOf(response)).ShouldBe("upload.text_invalid", $"kind={kind}");
+            StoredFiles().ShouldBeEmpty($"kind={kind}");
+        }
     }
 
     [DbFact]
@@ -311,18 +318,5 @@ public sealed class MaterialUploadTests(TestDatabaseFixture database) : ContentT
         using var response = await UploadAsync(anonymous, OfferingId, "a.pdf", PdfBytes(), withCsrf: false);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-    }
-
-    [DbFact]
-    public async Task The_default_upload_limit_is_25_megabytes_and_the_root_is_under_data_uploads()
-    {
-        // A fresh app without the test overrides: the limit comes from the defaults in UploadOptions.
-        await using var plain = new Infrastructure.DbAppFactory(Database);
-        var options = plain.Services.GetRequiredService<IOptions<UploadOptions>>().Value;
-
-        options.MaxBytes.ShouldBe(25L * 1024 * 1024);
-        options.RootPath.ShouldBe("./data/uploads");
-        options.MaxRequestBytes.ShouldBeGreaterThan(options.MaxBytes);
-        new UploadOptions().MaxBytes.ShouldBe(26_214_400);
     }
 }

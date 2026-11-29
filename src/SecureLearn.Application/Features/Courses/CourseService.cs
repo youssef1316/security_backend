@@ -6,7 +6,7 @@ using SecureLearn.Domain.Entities;
 namespace SecureLearn.Application.Features.Courses;
 
 /// <summary>
-/// Course Director use cases: create a course, create an offering of it, list the offerings they direct.
+/// Course Director use cases: create a course, create an offering of it (any course of their own department, D104), list the offerings they direct.
 /// Only a user who holds a valid GLOBAL CourseDirector role (checked in the database, not the cookie) may create anything.
 /// <para>Where the "director" lives: <c>courses</c> has only <c>created_by</c>; <c>course_director_id</c> is a column of
 /// <c>course_offerings</c>, and the S5 link needs a course-scope CourseDirector row whose <c>scope_id</c> is an OFFERING
@@ -32,12 +32,13 @@ public sealed class CourseService(
             return Result<CourseDto>.Fail(DirectorRequired());
         }
 
-        var departmentId = request.DepartmentId!.Value;
-        if (!await gateway.DepartmentExistsAsync(departmentId, cancellationToken))
+        // The department is the director's own profile department, taken on the server (the client cannot send one).
+        // No department on the profile, or one that no longer exists (soft-deleted): the director cannot create courses.
+        if (await gateway.FindUserDepartmentAsync(actorId, cancellationToken) is not { } departmentId
+            || !await gateway.DepartmentExistsAsync(departmentId, cancellationToken))
         {
-            return Result<CourseDto>.Fail(Errors.Validation(
-                "department.not_found", "The department was not found.",
-                Field("departmentId", "The department does not exist.")));
+            return Result<CourseDto>.Fail(Errors.Unprocessable(
+                "course_director.no_department", "Your account has no department yet. Ask a System Admin to set one before creating courses."));
         }
 
         if (request.ProgrammeId is { } programmeId)
@@ -103,10 +104,14 @@ public sealed class CourseService(
             return Result<OfferingDto>.Fail(DirectorRequired());
         }
 
-        // Only the director who created the course may add offerings to it. Someone else's course (or a missing or
-        // deleted one) answers 404, exactly like "not linked", so the course id reveals nothing.
+        // A director may add offerings to any course of THEIR OWN profile department (D104, so an inherited course can get
+        // next year's offering). A missing or deleted course, a course of another department, or a director without a
+        // (still existing) department all answer 404, exactly like "not linked", so the course id reveals nothing.
         var course = await gateway.FindCourseAsync(courseId, cancellationToken);
-        if (course is null || course.CreatedBy != actorId)
+        if (course is null
+            || await gateway.FindUserDepartmentAsync(actorId, cancellationToken) is not { } departmentId
+            || departmentId != course.DepartmentId
+            || !await gateway.DepartmentExistsAsync(departmentId, cancellationToken))
         {
             return Result<OfferingDto>.Fail(Errors.NotFound("course.not_found", "The course was not found."));
         }
@@ -118,7 +123,13 @@ public sealed class CourseService(
             return Result<OfferingDto>.Fail(OfferingTaken());
         }
 
-        var offering = CourseOffering.Create(courseId, actorId, academicYear, term, request.StartDate!.Value, request.EndDate!.Value);
+        // The dates come from the semester (Semester.Dates); the client never sends them.
+        var offering = CourseOffering.Create(courseId, actorId, academicYear, term);
+        if (request.PassingGrade is { } passingGrade)
+        {
+            offering.SetPassingGrade(passingGrade);
+        }
+
         gateway.AddOffering(offering);
 
         // The link row the S5 check needs next to course_director_id (same save, so both exist or neither does).
@@ -137,6 +148,7 @@ public sealed class CourseService(
                 ["term"] = offering.Term,
                 ["startDate"] = offering.StartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                 ["endDate"] = offering.EndDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                ["passingGrade"] = offering.PassingGrade,
             }));
         audit.Add(new AuditEntry(
             AuditActions.RoleAssign, actorId, "offering", offering.Id.ToString(),
@@ -147,9 +159,41 @@ public sealed class CourseService(
             return Result<OfferingDto>.Fail(OfferingTaken());
         }
 
-        return Result<OfferingDto>.Ok(new OfferingDto(
-            offering.Id, courseId, course.Code, course.Title, offering.AcademicYear, offering.Term, offering.StartDate, offering.EndDate));
+        return Result<OfferingDto>.Ok(ToDto(offering, course));
     }
+
+    /// <summary>
+    /// Course Director: change the pass mark of an offering they direct. The caller's link to the offering was already
+    /// checked on the route (<c>[RequireCourseAction]</c>: 404 not linked); the offering is loaded from the database again here.
+    /// </summary>
+    public async Task<Result<OfferingDto>> ChangePassingGradeAsync(Guid offeringId, UpdatePassingGradeRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (currentUser.UserId is not { } actorId)
+        {
+            return Result<OfferingDto>.Fail(Errors.Unauthorized());
+        }
+
+        var offering = await gateway.FindOfferingForUpdateAsync(offeringId, cancellationToken);
+        var course = offering is null ? null : await gateway.FindCourseAsync(offering.CourseId, cancellationToken);
+        if (offering is null || course is null || offering.CourseDirectorId != actorId)
+        {
+            return Result<OfferingDto>.Fail(Errors.NotFound("offering.not_found", "The offering was not found."));
+        }
+
+        var before = offering.PassingGrade;
+        offering.SetPassingGrade(request.PassingGrade!.Value); // the domain re-checks 0..100 (DomainException -> 400)
+        audit.Add(new AuditEntry(
+            AuditActions.OfferingPassingGradeChange, actorId, "offering", offering.Id.ToString(),
+            new Dictionary<string, object?> { ["passingGrade"] = offering.PassingGrade },
+            new Dictionary<string, object?> { ["passingGrade"] = before }));
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return Result<OfferingDto>.Ok(ToDto(offering, course));
+    }
+
+    private static OfferingDto ToDto(CourseOffering offering, CourseRef course) => new(
+        offering.Id, offering.CourseId, course.Code, course.Title, offering.AcademicYear, offering.Term, offering.StartDate, offering.EndDate,
+        offering.PassingGrade, offering.WeekCount, OfferingWeekDto.For(offering.StartDate, offering.WeekCount));
 
     public async Task<Result<PagedResult<OfferingDto>>> ListDirectedOfferingsAsync(ListOfferingsQuery query, CancellationToken cancellationToken)
     {

@@ -28,7 +28,7 @@ public sealed class AdminServiceTests
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(Substitute.For<IUnitOfWorkTransaction>());
         _accounts.FindAsync(_target, Arg.Any<CancellationToken>())
             .Returns(new AdminAccountState(_target, "t@example.edu", "Target Person", null, null, true));
-        _roles = new AdminRoleService(_accounts, _sessions, _audit, _unitOfWork, _currentUser);
+        _roles = new AdminRoleService(_accounts, Substitute.For<IOfferingHandoverGateway>(), _sessions, _audit, _unitOfWork, _currentUser, _clock);
         _users = new AdminUserService(_accounts, _sessions, _audit, _unitOfWork, _currentUser, _clock);
     }
 

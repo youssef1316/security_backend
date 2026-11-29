@@ -14,4 +14,10 @@ public enum ErrorKind
 
     /// <summary>The request must carry a precondition header (<c>If-Match</c>) and did not (HTTP 428).</summary>
     PreconditionRequired,
+
+    /// <summary>
+    /// The request is well-formed but breaks a business rule that depends on stored data (HTTP 422), for example an
+    /// assignment weight that would push the course total above 100%. The body is a validation problem like 400.
+    /// </summary>
+    Unprocessable,
 }

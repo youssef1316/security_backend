@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
 using SecureLearn.Application.Features.Auth;
@@ -21,8 +22,24 @@ internal sealed class AccountGateway(
     public async Task<AccountInfo?> FindByEmailAsync(string email, CancellationToken cancellationToken) =>
         ToInfo(await users.FindByEmailAsync(email));
 
-    public async Task<AccountInfo?> FindByIdAsync(Guid userId, CancellationToken cancellationToken) =>
-        ToInfo(await users.FindByIdAsync(userId.ToString()));
+    public async Task<AccountInfo?> FindByIdAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var info = ToInfo(await users.FindByIdAsync(userId.ToString()));
+        if (info is null)
+        {
+            return null;
+        }
+
+        // The profile department for GET /api/me (the soft-delete filter hides a deleted department: id stays, name is null).
+        var userDepartment = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DepartmentId).FirstOrDefaultAsync(cancellationToken);
+        if (userDepartment is not { } departmentId)
+        {
+            return info;
+        }
+
+        var name = await db.Departments.AsNoTracking().Where(d => d.Id == departmentId).Select(d => d.Name).FirstOrDefaultAsync(cancellationToken);
+        return info with { DepartmentId = name is null ? null : departmentId, DepartmentName = name };
+    }
 
     public async Task<PasswordCheck> CheckPasswordAsync(Guid userId, string password, CancellationToken cancellationToken)
     {

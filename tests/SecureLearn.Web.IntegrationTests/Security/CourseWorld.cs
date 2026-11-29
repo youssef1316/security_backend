@@ -43,8 +43,8 @@ public sealed class CourseWorld
         var courseA = Course.Create(department.Id, null, "CS101", "Intro A", 10, null, world.DirectorA);
         var courseB = Course.Create(department.Id, null, "CS202", "Intro B", 10, null, world.DirectorB);
         db.Courses.AddRange(courseA, courseB);
-        var offeringA = CourseOffering.Create(courseA.Id, world.DirectorA, "2025/26", "Term 1", new DateOnly(2025, 9, 1), new DateOnly(2026, 1, 31));
-        var offeringB = CourseOffering.Create(courseB.Id, world.DirectorB, "2025/26", "Term 1", new DateOnly(2025, 9, 1), new DateOnly(2026, 1, 31));
+        var offeringA = CourseOffering.Create(courseA.Id, world.DirectorA, "2025/26", "Semester 1");
+        var offeringB = CourseOffering.Create(courseB.Id, world.DirectorB, "2025/26", "Semester 1");
         db.CourseOfferings.AddRange(offeringA, offeringB);
         await db.SaveChangesAsync();
 

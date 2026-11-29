@@ -41,16 +41,16 @@ internal sealed class DemoDataSeeder(
     public const string PasswordSetting = "Seeding:DemoPassword";
     public const string CourseCode = "DEMO101";
     public const string DepartmentCode = "CS";
-    public const string Term = "Term 1";
+    public const string Term = Domain.Common.Semester.Semester1;
     public const string AssignmentTitle = "Demo assignment 1";
     public const string MaterialTitle = "Welcome (demo material)";
     public const string AnnouncementTitle = "Welcome to the demo course";
 
-    public const string StudentEmail = "student@demo.local";
-    public const string TaEmail = "ta@demo.local";
-    public const string LecturerEmail = "lecturer@demo.local";
-    public const string DirectorEmail = "director@demo.local";
-    public const string StudentsAdminEmail = "studentsadmin@demo.local";
+    public const string StudentEmail = "student@example.com";
+    public const string TaEmail = "ta@example.com";
+    public const string LecturerEmail = "lecturer@example.com";
+    public const string DirectorEmail = "director@example.com";
+    public const string StudentsAdminEmail = "studentsadmin@example.com";
 
     private sealed record Person(string Role, string Email, string FullName, string? UniversityId);
 
@@ -108,7 +108,9 @@ internal sealed class DemoDataSeeder(
         var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var person in People)
         {
-            var id = await EnsurePersonAsync(person, password, roleIds[person.Role], cancellationToken);
+            // The Course Director needs a profile department: new courses take it (the client no longer sends one).
+            var personDepartment = person.Role == RoleNames.CourseDirector ? departmentId : null;
+            var id = await EnsurePersonAsync(person, password, roleIds[person.Role], personDepartment, cancellationToken);
             if (id is null)
             {
                 return; // the warning explains why; the half-made demo is not continued
@@ -211,7 +213,7 @@ internal sealed class DemoDataSeeder(
         return db.Users.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(u => u.NormalizedEmail == normalized, cancellationToken);
     }
 
-    private async Task<Guid?> EnsurePersonAsync(Person person, string password, Guid roleId, CancellationToken cancellationToken)
+    private async Task<Guid?> EnsurePersonAsync(Person person, string password, Guid roleId, Guid? departmentId, CancellationToken cancellationToken)
     {
         var existing = await FindAnyUserAsync(person.Email, cancellationToken);
         Guid id;
@@ -224,10 +226,17 @@ internal sealed class DemoDataSeeder(
             }
 
             id = existing.Id;
+
+            // A demo director created before courses took the profile department has none: give it one (only when empty).
+            if (departmentId is not null && existing.DepartmentId is null)
+            {
+                var tracked = await db.Users.FirstAsync(u => u.Id == id, cancellationToken);
+                tracked.UpdateProfile(tracked.FullName, tracked.UniversityId, departmentId);
+            }
         }
         else
         {
-            var user = User.Create(person.Email, person.FullName, person.UniversityId, departmentId: null);
+            var user = User.Create(person.Email, person.FullName, person.UniversityId, departmentId);
             user.RequireInitialPasswordChange(clock.UtcNow + TemporaryPasswordPolicy.Lifetime);
             var created = await users.CreateAsync(user, password);
             if (!created.Succeeded)
@@ -271,8 +280,7 @@ internal sealed class DemoDataSeeder(
             o => o.CourseId == course.Id && o.AcademicYear == academicYear && o.Term == Term, cancellationToken);
         if (offering is null)
         {
-            offering = CourseOffering.Create(
-                course.Id, directorId, academicYear, Term, new DateOnly(startYear, 9, 1), new DateOnly(startYear + 1, 1, 31));
+            offering = CourseOffering.Create(course.Id, directorId, academicYear, Term); // dates come from the semester
             db.CourseOfferings.Add(offering);
         }
 

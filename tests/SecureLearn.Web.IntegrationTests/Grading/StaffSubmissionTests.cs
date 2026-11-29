@@ -84,7 +84,7 @@ public sealed class StaffSubmissionTests(TestDatabaseFixture database) : Grading
         // B's ids under A's route (a TA of A, a Lecturer of A): the submission is not in offering A, so 404.
         using var download = await w.Ta.GetAsync($"/api/offerings/{OfferingId}/submissions/{submissionB}/download");
         using var put = await PutGradeAsync(w.Ta, OfferingId, submissionB, 1m);
-        using var publish = await PublishAsync(w.Lecturer, OfferingId, submissionB);
+        using var publish = await PublishAllAsync(w.Lecturer, OfferingId, assignmentB);
         using var list = await StaffListAsync(w.Ta, OfferingId, assignmentB);
         using var patch = await PatchGradeAsync(Director, OfferingId, submissionB, "\"1\"", new { mark = 1m });
         download.StatusCode.ShouldBe(HttpStatusCode.NotFound);
@@ -94,7 +94,7 @@ public sealed class StaffSubmissionTests(TestDatabaseFixture database) : Grading
         patch.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
         // And the other way: B's staff cannot publish A's submission by pairing it with B.
-        using var reverse = await PublishAsync(lecturerB, OfferingB, submissionA);
+        using var reverse = await PublishAllAsync(lecturerB, OfferingB, w.Assignment);
         reverse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
         // The draft of B is untouched and A has no grade.
@@ -112,8 +112,7 @@ public sealed class StaffSubmissionTests(TestDatabaseFixture database) : Grading
         // What the director may NOT do (SoD): publish, drafts, materials, uploads, assignments, submitting, student routes.
         var denied = new List<(string Name, HttpResponseMessage Response)>
         {
-            ("publish", await PublishAsync(Director, OfferingId, submission)),
-            ("bulk publish", await PublishAllAsync(Director, OfferingId, w.Assignment)),
+            ("publish all", await PublishAllAsync(Director, OfferingId, w.Assignment)),
             ("draft", await PutGradeAsync(Director, OfferingId, submission, 99m)),
             ("materials", await Director.GetAsync($"/api/offerings/{OfferingId}/materials")),
             ("material download", await Director.GetAsync($"/api/offerings/{OfferingId}/materials/{materialId}/download")),

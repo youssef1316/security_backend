@@ -86,7 +86,7 @@ public sealed class AccessReportTests(TestDatabaseFixture database) : ReportTest
         course.GetProperty("offeringId").GetGuid().ShouldBe(_offering);
         course.GetProperty("courseCode").GetString().ShouldBe("CS101");
         course.GetProperty("academicYear").GetString().ShouldBe("2025/26");
-        course.GetProperty("term").GetString().ShouldBe("Term 1");
+        course.GetProperty("term").GetString().ShouldBe("Semester 1");
         course.GetProperty("isCurrent").GetBoolean().ShouldBeTrue();
         course.GetProperty("validUntil").ValueKind.ShouldBe(JsonValueKind.Null);
         course.GetProperty("assignedBy").GetGuid().ShouldBe(_directorId);
@@ -186,7 +186,7 @@ public sealed class AccessReportTests(TestDatabaseFixture database) : ReportTest
         var ta = rows.Where(r => r[1] == "ta.alpha@example.edu").ToArray();
         ta.Length.ShouldBe(2);
         var taCourse = ta.Single(r => r[5] == "course");
-        taCourse.Skip(4).Take(6).ToArray().ShouldBe(["TA", "course", "CS101", "2025/26", "Term 1", _offering.ToString()]);
+        taCourse.Skip(4).Take(6).ToArray().ShouldBe(["TA", "course", "CS101", "2025/26", "Semester 1", _offering.ToString()]);
         taCourse[12].ShouldBe("true");
         taCourse[13].ShouldBe(DirectorEmail);
         taCourse.Skip(14).ToArray().Select(c => c).Take(3).ShouldBe(["2", "1", "2"]);

@@ -34,8 +34,8 @@ public sealed class DirectorRevocationTests(TestDatabaseFixture database) : Cour
         var (admin, adminId) = await NewAdminAsync();
         var (director, directorId) = await NewDirectorAsync();
         var course = await CreateCourseAsync(director, "CS101");
-        var one = await CreateOfferingAsync(director, course, "2025/26", "Term 1");
-        var two = await CreateOfferingAsync(director, course, "2025/26", "Term 2");
+        var one = await CreateOfferingAsync(director, course, "2025/26", "Semester 1");
+        var two = await CreateOfferingAsync(director, course, "2025/26", "Semester 2");
 
         var (other, otherId) = await NewDirectorAsync("director.two@example.edu");
         using var otherClient = other;
@@ -94,8 +94,10 @@ public sealed class DirectorRevocationTests(TestDatabaseFixture database) : Cour
         (await during.LoginAsync(DirectorEmail, TestAccounts.StrongPassword)).EnsureSuccessStatusCode();
         (await during.GetAsync($"/api/offerings/{world.OfferingOne}/staff")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 
-        // Giving the global role back does NOT bring the offerings back: the link stays cut (fail closed).
-        (await world.Admin.PostAsync($"/api/admin/users/{world.DirectorId}/roles", new { role = "CourseDirector" })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        // Giving the global role back does NOT bring the offerings back by itself: the link stays cut (fail closed). The
+        // role now needs a department (D103) and hands over only the department's ACTIVE offerings; these two (2025/26) have
+        // ended, so nothing comes back. (Active ones do: see AdminRoleHandoverTests.)
+        (await world.Admin.PostAsync($"/api/admin/users/{world.DirectorId}/roles", new { role = "CourseDirector", departmentId = DepartmentId })).StatusCode.ShouldBe(HttpStatusCode.OK);
         using var after = NewClient();
         (await after.LoginAsync(DirectorEmail, TestAccounts.StrongPassword)).EnsureSuccessStatusCode();
         (await after.GetAsync($"/api/offerings/{world.OfferingOne}/staff")).StatusCode.ShouldBe(HttpStatusCode.NotFound);

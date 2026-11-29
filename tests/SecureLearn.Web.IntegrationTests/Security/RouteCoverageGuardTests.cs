@@ -16,8 +16,9 @@ namespace SecureLearn.Web.IntegrationTests.Security;
 /// </summary>
 public sealed partial class RouteCoverageGuardTests(DevelopmentAppFactory factory) : IClassFixture<DevelopmentAppFactory>
 {
-    // Routes that are NOT controller actions: the health check and the unknown-/api catch-all.
-    private static readonly string[] NonControllerRoutes = ["/healthz", "/api/{**rest}"];
+    // Routes that are NOT controller actions: the health check, the unknown-/api catch-all and the Development-only
+    // OpenAPI document (D99; this fixture runs in Development, and OpenApiTests proves it is absent elsewhere).
+    private static readonly string[] NonControllerRoutes = ["/healthz", "/api/{**rest}", "/openapi/v1.json"];
 
     private sealed record Served(string Method, string Key, string Raw, RouteEndpoint Endpoint);
 

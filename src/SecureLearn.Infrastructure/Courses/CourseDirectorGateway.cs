@@ -32,6 +32,9 @@ internal sealed class CourseDirectorGateway(AppDbContext db, IClock clock) : ICo
             .AnyAsync(cancellationToken);
     }
 
+    public Task<Guid?> FindUserDepartmentAsync(Guid userId, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DepartmentId).FirstOrDefaultAsync(cancellationToken);
+
     public Task<bool> DepartmentExistsAsync(Guid departmentId, CancellationToken cancellationToken) =>
         db.Departments.AsNoTracking().AnyAsync(d => d.Id == departmentId, cancellationToken);
 
@@ -47,7 +50,7 @@ internal sealed class CourseDirectorGateway(AppDbContext db, IClock clock) : ICo
     public Task<CourseRef?> FindCourseAsync(Guid courseId, CancellationToken cancellationToken) =>
         db.Courses.AsNoTracking()
             .Where(c => c.Id == courseId)
-            .Select(c => new CourseRef(c.Id, c.CreatedBy, c.Code, c.Title))
+            .Select(c => new CourseRef(c.Id, c.DepartmentId, c.Code, c.Title))
             .FirstOrDefaultAsync(cancellationToken);
 
     public Task<bool> OfferingExistsAsync(Guid courseId, string academicYear, string term, CancellationToken cancellationToken) =>
@@ -55,6 +58,13 @@ internal sealed class CourseDirectorGateway(AppDbContext db, IClock clock) : ICo
             .AnyAsync(o => o.CourseId == courseId && o.AcademicYear == academicYear && o.Term == term, cancellationToken);
 
     public void AddOffering(CourseOffering offering) => db.CourseOfferings.Add(offering);
+
+    public Task<CourseOffering?> FindOfferingForUpdateAsync(Guid offeringId, CancellationToken cancellationToken) =>
+        // The course join applies the soft-delete filter: an offering of a deleted course does not exist here (like in the access check).
+        (from offering in db.CourseOfferings
+         join course in db.Courses on offering.CourseId equals course.Id
+         where offering.Id == offeringId
+         select offering).FirstOrDefaultAsync(cancellationToken);
 
     public async Task<bool> AddOfferingDirectorRoleAsync(Guid userId, Guid offeringId, Guid assignedBy, CancellationToken cancellationToken)
     {
@@ -92,10 +102,25 @@ internal sealed class CourseDirectorGateway(AppDbContext db, IClock clock) : ICo
         var items = await query
             .OrderByDescending(x => x.offering.AcademicYear).ThenBy(x => x.course.Code).ThenBy(x => x.offering.Term).ThenBy(x => x.offering.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new OfferingDto(
-                x.offering.Id, x.course.Id, x.course.Code, x.course.Title, x.offering.AcademicYear, x.offering.Term,
-                x.offering.StartDate, x.offering.EndDate))
+            .Select(x => new
+            {
+                x.offering.Id,
+                CourseId = x.course.Id,
+                x.course.Code,
+                x.course.Title,
+                x.offering.AcademicYear,
+                x.offering.Term,
+                x.offering.StartDate,
+                x.offering.EndDate,
+                x.offering.PassingGrade,
+                x.offering.WeekCount,
+            })
             .ToListAsync(cancellationToken);
-        return new PagedResult<OfferingDto>(items, page, pageSize, total);
+
+        // The weeks are calculated from the start date, not stored, so they are built after the query.
+        var dtos = items.Select(r => new OfferingDto(
+            r.Id, r.CourseId, r.Code, r.Title, r.AcademicYear, r.Term, r.StartDate, r.EndDate, r.PassingGrade, r.WeekCount,
+            OfferingWeekDto.For(r.StartDate, r.WeekCount))).ToList();
+        return new PagedResult<OfferingDto>(dtos, page, pageSize, total);
     }
 }

@@ -43,6 +43,7 @@ internal sealed class CourseAccessService(AppDbContext db, IClock clock) : ICour
             [CourseAction.EditGrade] = Roles(RoleNames.CourseDirector),
             [CourseAction.AssignStaff] = Roles(RoleNames.CourseDirector),
             [CourseAction.ManageAnnouncements] = Roles(RoleNames.TA, RoleNames.Lecturer),
+            [CourseAction.ViewGradebook] = Roles(RoleNames.TA, RoleNames.Lecturer, RoleNames.CourseDirector),
         };
 
     /// <summary>

@@ -24,6 +24,32 @@ public sealed class MeServiceTests
     }
 
     [Fact]
+    public async Task Me_carries_the_profile_department_for_the_client_to_show()
+    {
+        var department = Guid.NewGuid();
+        _accounts.FindByIdAsync(_userId, Arg.Any<CancellationToken>())
+            .Returns(new AccountInfo(_userId, "d@example.edu", "D", true, false, department, "Computer Science"));
+        _accounts.GetRoleAssignmentsAsync(_userId, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await _me.GetMeAsync(CancellationToken.None);
+
+        result.Value!.DepartmentId.ShouldBe(department);
+        result.Value.DepartmentName.ShouldBe("Computer Science");
+    }
+
+    [Fact]
+    public async Task Me_has_no_department_fields_when_the_profile_has_none()
+    {
+        _accounts.FindByIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(new AccountInfo(_userId, "a@example.edu", "A", true));
+        _accounts.GetRoleAssignmentsAsync(_userId, Arg.Any<CancellationToken>()).Returns([]);
+
+        var result = await _me.GetMeAsync(CancellationToken.None);
+
+        result.Value!.DepartmentId.ShouldBeNull();
+        result.Value.DepartmentName.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Changing_the_password_revokes_the_other_sessions_refreshes_this_one_and_audits()
     {
         _accounts.ChangePasswordAsync(_userId, "old", "new", Arg.Any<CancellationToken>()).Returns(Result.Ok());

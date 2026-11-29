@@ -66,9 +66,6 @@ public abstract class GradingTestBase(TestDatabaseFixture database) : ContentTes
             HttpMethod.Patch, $"/api/offerings/{offering}/submissions/{submission}/grade", body,
             headers: ifMatch is null ? null : new Dictionary<string, string> { ["If-Match"] = ifMatch });
 
-    protected static Task<HttpResponseMessage> PublishAsync(ApiClient client, Guid offering, Guid submission) =>
-        client.PostAsync($"/api/offerings/{offering}/submissions/{submission}/grade/publish");
-
     protected static Task<HttpResponseMessage> PublishAllAsync(ApiClient client, Guid offering, Guid assignment) =>
         client.PostAsync($"/api/offerings/{offering}/assignments/{assignment}/grades/publish");
 
@@ -83,12 +80,19 @@ public abstract class GradingTestBase(TestDatabaseFixture database) : ContentTes
         return ETagOf(response);
     }
 
-    /// <summary>Publishes (asserts 200) and returns the ETag.</summary>
-    protected static async Task<string> PublishOkAsync(ApiClient lecturer, Guid offering, Guid submission)
+    /// <summary>
+    /// Publishes ALL drafts of the submission's assignment (the only way to publish; asserts 200) and returns the ETag of THIS
+    /// submission's grade. Every latest submission of that assignment must already have a grade, or the publish is 409.
+    /// </summary>
+    protected async Task<string> PublishOkAsync(ApiClient lecturer, Guid offering, Guid submission)
     {
-        using var response = await PublishAsync(lecturer, offering, submission);
+        var assignment = (await SubmissionsAsync()).Single(s => s.Id == submission).AssignmentId;
+        using var response = await PublishAllAsync(lecturer, offering, assignment);
         response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        return ETagOf(response);
+
+        var list = await GetOkAsync(lecturer, $"/api/offerings/{offering}/assignments/{assignment}/submissions?pageSize=100");
+        var item = list.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetGuid() == submission);
+        return item.GetProperty("grade").GetProperty("etag").GetString()!;
     }
 
     protected static string ETagOf(HttpResponseMessage response) =>

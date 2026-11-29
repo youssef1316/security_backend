@@ -15,5 +15,6 @@ public enum CourseAction
     PublishGrade,
     EditGrade,
     AssignStaff,
-    ManageAnnouncements
+    ManageAnnouncements,
+    ViewGradebook
 }

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SecureLearn.Application.Abstractions;
 using SecureLearn.Application.Common;
+using SecureLearn.Application.Features.Courses;
 using SecureLearn.Application.Features.Enrolments;
 using SecureLearn.Application.Features.MyOfferings;
 using SecureLearn.Domain.Constants;
@@ -59,13 +60,16 @@ internal sealed class MyOfferingsGateway(AppDbContext db, IClock clock) : IMyOff
                 x.offering.Term,
                 x.offering.StartDate,
                 x.offering.EndDate,
+                x.offering.PassingGrade,
+                x.offering.WeekCount,
                 x.Status,
             })
             .ToListAsync(cancellationToken);
 
         var items = rows.Select(r => new StudentOfferingDto(
             r.Id, r.CourseId, r.Code, r.Title, r.AcademicYear, r.Term, r.StartDate, r.EndDate,
-            EnrolmentStatuses.ToText(r.Status), r.Status == EnrolmentStatus.Completed)).ToList();
+            EnrolmentStatuses.ToText(r.Status), r.Status == EnrolmentStatus.Completed,
+            r.PassingGrade, r.WeekCount, OfferingWeekDto.For(r.StartDate, r.WeekCount))).ToList();
         return new PagedResult<StudentOfferingDto>(items, page, pageSize, total);
     }
 
@@ -103,6 +107,8 @@ internal sealed class MyOfferingsGateway(AppDbContext db, IClock clock) : IMyOff
                 x.offering.Term,
                 x.offering.StartDate,
                 x.offering.EndDate,
+                x.offering.PassingGrade,
+                x.offering.WeekCount,
             })
             .ToListAsync(cancellationToken);
 
@@ -113,7 +119,8 @@ internal sealed class MyOfferingsGateway(AppDbContext db, IClock clock) : IMyOff
 
         var items = rows.Select(r => new StaffOfferingDto(
             r.Id, r.CourseId, r.Code, r.Title, r.AcademicYear, r.Term, r.StartDate, r.EndDate,
-            roles.TryGetValue(r.Id, out var held) ? held : [])).ToList();
+            roles.TryGetValue(r.Id, out var held) ? held : [],
+            r.PassingGrade, r.WeekCount, OfferingWeekDto.For(r.StartDate, r.WeekCount))).ToList();
         return new PagedResult<StaffOfferingDto>(items, page, pageSize, total);
     }
 }

@@ -211,6 +211,10 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(8000)")
                         .HasColumnName("instructions");
 
+                    b.Property<bool>("IsGraded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_graded");
+
                     b.Property<decimal>("MaxMark")
                         .HasPrecision(5, 2)
                         .HasColumnType("numeric(5,2)")
@@ -230,6 +234,15 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<int?>("WeekNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("week_number");
+
+                    b.Property<decimal?>("WeightPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("weight_percent");
+
                     b.HasKey("Id")
                         .HasName("pk_assignments");
 
@@ -242,6 +255,10 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                     b.ToTable("assignments", null, t =>
                         {
                             t.HasCheckConstraint("ck_assignments_max_mark", "max_mark > 0");
+
+                            t.HasCheckConstraint("ck_assignments_week_number", "week_number IS NULL OR week_number >= 1");
+
+                            t.HasCheckConstraint("ck_assignments_weight", "(is_graded AND weight_percent > 0 AND weight_percent <= 100) OR (NOT is_graded AND weight_percent IS NULL)");
                         });
                 });
 
@@ -403,6 +420,10 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("deleted_at");
 
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_hidden");
+
                     b.Property<Guid>("OfferingId")
                         .HasColumnType("uuid")
                         .HasColumnName("offering_id");
@@ -442,6 +463,10 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("visible_from");
 
+                    b.Property<int?>("WeekNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("week_number");
+
                     b.HasKey("Id")
                         .HasName("pk_course_materials");
 
@@ -456,6 +481,8 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_course_materials_sha256", "sha256 ~ '^[0-9a-f]{64}$'");
 
                             t.HasCheckConstraint("ck_course_materials_size", "size_bytes > 0");
+
+                            t.HasCheckConstraint("ck_course_materials_week_number", "week_number IS NULL OR week_number >= 1");
                         });
                 });
 
@@ -484,6 +511,11 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("end_date");
 
+                    b.Property<decimal>("PassingGrade")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("passing_grade");
+
                     b.Property<DateOnly>("StartDate")
                         .HasColumnType("date")
                         .HasColumnName("start_date");
@@ -493,6 +525,10 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("term");
+
+                    b.Property<int>("WeekCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("week_count");
 
                     b.HasKey("Id")
                         .HasName("pk_course_offerings");
@@ -509,6 +545,12 @@ namespace SecureLearn.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_course_offerings_academic_year", "academic_year ~ '^[0-9]{4}/[0-9]{2}$'");
 
                             t.HasCheckConstraint("ck_course_offerings_dates", "end_date >= start_date");
+
+                            t.HasCheckConstraint("ck_course_offerings_passing_grade", "passing_grade >= 0 AND passing_grade <= 100");
+
+                            t.HasCheckConstraint("ck_course_offerings_term", "term IN ('Semester 1', 'Semester 2')");
+
+                            t.HasCheckConstraint("ck_course_offerings_week_count", "week_count >= 1");
                         });
                 });
 

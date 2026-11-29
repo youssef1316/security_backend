@@ -4,9 +4,11 @@ using SecureLearn.Application.Features.Admin;
 using SecureLearn.Application.Features.Announcements;
 using SecureLearn.Application.Features.Assignments;
 using SecureLearn.Application.Features.Auth;
+using SecureLearn.Application.Features.Completion;
 using SecureLearn.Application.Features.Courses;
 using SecureLearn.Application.Features.Departments;
 using SecureLearn.Application.Features.Enrolments;
+using SecureLearn.Application.Features.Gradebook;
 using SecureLearn.Application.Features.Grades;
 using SecureLearn.Application.Features.Materials;
 using SecureLearn.Application.Features.MyOfferings;
@@ -42,7 +44,9 @@ public static class DependencyInjection
         services.AddScoped<AnnouncementService>();
         services.AddScoped<MyOfferingsService>();
         services.AddScoped<SubmissionService>();
+        services.AddScoped<CompletionService>();
         services.AddScoped<GradeService>();
+        services.AddScoped<GradebookService>();
         services.AddScoped<SecurityReportService>();
         services.AddScoped<AccessReportService>();
 

@@ -12,6 +12,7 @@ internal sealed class CourseMaterialConfiguration : IEntityTypeConfiguration<Cou
         {
             t.HasCheckConstraint("ck_course_materials_size", "size_bytes > 0");
             t.HasCheckConstraint("ck_course_materials_sha256", "sha256 ~ '^[0-9a-f]{64}$'");
+            t.HasCheckConstraint("ck_course_materials_week_number", "week_number IS NULL OR week_number >= 1");
         });
 
         e.HasKey(x => x.Id);

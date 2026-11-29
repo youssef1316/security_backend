@@ -117,17 +117,19 @@ public sealed class AnnouncementTests(TestDatabaseFixture database) : ContentTes
         (await QueryAsync(db => db.Announcements.CountAsync())).ShouldBe(0);
     }
 
-    [DbTheory]
-    [InlineData("", "body", "title")]
-    [InlineData("title", "", "body")]
-    public async Task Missing_text_is_400(string title, string body, string field)
+    [DbFact]
+    public async Task Missing_text_is_400()
     {
         var (ta, _) = await NewStaffAsync("ta.one@example.edu", RoleNames.TA, OfferingId);
 
-        using var response = await ta.PostAsync($"/api/offerings/{OfferingId}/announcements", new { title, body });
+        foreach (var (title, body, field) in new[] { ("", "body", "title"), ("title", "", "body") })
+        {
+            var row = $"title=\"{title}\", body=\"{body}\", field={field}";
+            using var response = await ta.PostAsync($"/api/offerings/{OfferingId}/announcements", new { title, body });
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty(field, out _).ShouldBeTrue();
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty(field, out _).ShouldBeTrue(row);
+        }
     }
 
     [DbFact]

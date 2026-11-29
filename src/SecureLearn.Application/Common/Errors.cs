@@ -6,6 +6,9 @@ public static class Errors
     public static Error Validation(string code, string message, IReadOnlyDictionary<string, string[]>? fields = null) =>
         new(code, message, ErrorKind.Validation, fields);
 
+    public static Error Unprocessable(string code, string message, IReadOnlyDictionary<string, string[]>? fields = null) =>
+        new(code, message, ErrorKind.Unprocessable, fields);
+
     public static Error NotFound(string code = "resource.not_found", string message = "The requested resource was not found.") =>
         new(code, message, ErrorKind.NotFound);
 

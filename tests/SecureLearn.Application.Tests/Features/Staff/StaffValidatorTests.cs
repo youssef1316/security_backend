@@ -50,22 +50,26 @@ public sealed class StaffValidatorTests
     [Fact]
     public void A_complete_course_request_passes_and_bad_parts_fail()
     {
-        var department = Guid.NewGuid();
-        Course.Validate(new CreateCourseRequest("CS-101", "Intro", 15, "Basics", department, null)).IsValid.ShouldBeTrue();
-        Course.Validate(new CreateCourseRequest("CS 101", "Intro", 15, null, department, null)).IsValid.ShouldBeFalse();
-        Course.Validate(new CreateCourseRequest("CS101", "Intro", 0, null, department, null)).IsValid.ShouldBeFalse();
-        Course.Validate(new CreateCourseRequest("CS101", "Intro", 121, null, department, null)).IsValid.ShouldBeFalse();
-        Course.Validate(new CreateCourseRequest("CS101", "Intro", 15, null, null, null)).IsValid.ShouldBeFalse();
-        Course.Validate(new CreateCourseRequest("CS101", "Intro", 15, null, department, Guid.Empty)).IsValid.ShouldBeFalse();
+        Course.Validate(new CreateCourseRequest("CS-101", "Intro", 15, "Basics", null)).IsValid.ShouldBeTrue();
+        Course.Validate(new CreateCourseRequest("CS 101", "Intro", 15, null, null)).IsValid.ShouldBeFalse();
+        Course.Validate(new CreateCourseRequest("CS101", "Intro", 0, null, null)).IsValid.ShouldBeFalse();
+        Course.Validate(new CreateCourseRequest("CS101", "Intro", 121, null, null)).IsValid.ShouldBeFalse();
+        Course.Validate(new CreateCourseRequest("CS101", "Intro", 15, null, Guid.Empty)).IsValid.ShouldBeFalse();
     }
 
     [Fact]
-    public void An_offering_needs_consecutive_years_and_an_end_date_that_is_not_before_the_start()
+    public void An_offering_needs_consecutive_years_one_of_the_two_semesters_and_a_pass_mark_from_0_to_100()
     {
-        var start = new DateOnly(2025, 9, 1);
-        Offering.Validate(new CreateOfferingRequest("2025/26", "Term 1", start, start)).IsValid.ShouldBeTrue();
-        Offering.Validate(new CreateOfferingRequest("2025/27", "Term 1", start, start)).IsValid.ShouldBeFalse();
-        Offering.Validate(new CreateOfferingRequest("2025/26", "Term 1", start, start.AddDays(-1))).IsValid.ShouldBeFalse();
-        Offering.Validate(new CreateOfferingRequest("2025/26", "T!", start, start)).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 1")).IsValid.ShouldBeTrue();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 2", 0m)).IsValid.ShouldBeTrue();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 2", 100m)).IsValid.ShouldBeTrue();
+        Offering.Validate(new CreateOfferingRequest("2025/27", "Semester 1")).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Term 1")).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 3")).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "T!")).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", null)).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 1", -1m)).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 1", 100.5m)).IsValid.ShouldBeFalse();
+        Offering.Validate(new CreateOfferingRequest("2025/26", "Semester 1", 50.123m)).IsValid.ShouldBeFalse();
     }
 }

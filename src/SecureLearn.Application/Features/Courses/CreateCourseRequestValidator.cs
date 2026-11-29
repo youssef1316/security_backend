@@ -16,7 +16,6 @@ internal sealed class CreateCourseRequestValidator : AbstractValidator<CreateCou
         RuleFor(x => x.Description).MaximumLength(Course.DescriptionMaxLength)
             .Must(value => value is null || value.All(c => !char.IsControl(c) || c is '\n' or '\r' or '\t'))
             .WithMessage("'Description' must not contain control characters.");
-        RuleFor(x => x.DepartmentId).NotNull().NotEqual(Guid.Empty);
         RuleFor(x => x.ProgrammeId).NotEqual(Guid.Empty).When(x => x.ProgrammeId is not null);
     }
 }

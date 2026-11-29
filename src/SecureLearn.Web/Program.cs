@@ -9,6 +9,7 @@ using SecureLearn.Application;
 using SecureLearn.Infrastructure;
 using SecureLearn.Infrastructure.Seed;
 using SecureLearn.Web.Authorization;
+using SecureLearn.Web.Background;
 using SecureLearn.Web.Errors;
 using SecureLearn.Web.Extensions;
 using SecureLearn.Web.Filters;
@@ -117,9 +118,16 @@ builder.Services.AddOptions<KeyManagementOptions>().Configure<IConfiguration, IH
         options.XmlRepository = new FileSystemXmlRepository(new DirectoryInfo(path), loggerFactory);
     });
 
+// ---- Daily automatic completion of enrolments (semester over, grades published, total >= passing grade).
+// Switch off with Completion:RunDaily=false. Rules live in CompletionService; this only schedules them. ----
+builder.Services.AddHostedService<CompletionBackgroundService>();
+
 // ---- Dev-only CORS (D1): registered in Development, startup throws elsewhere if Cors:DevOrigins is set ----
 builder.Host.ConfigureServices((context, services) =>
     services.AddDevOnlyCors(context.Configuration, context.HostingEnvironment));
+
+// ---- Dev-only API docs (D99): OpenAPI document + Swagger UI, never registered outside Development ----
+builder.Services.AddDevOnlyOpenApi(builder.Environment);
 
 var app = builder.Build();
 
@@ -134,6 +142,7 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseMiddleware<SecurityHeadersMiddleware>();         // CSP, nosniff, DENY, no-store on /api ...
+app.UseDevOnlySwaggerUi(app.Environment);                // /swagger, Development only (D99)
 app.UseSerilogRequestLogging(options =>
 {
     // Probes are noise: log /healthz at Verbose so Information-level logs stay readable.
@@ -158,6 +167,7 @@ app.UseMiddleware<PasswordChangeGateMiddleware>();      // temporary password: o
 app.UseAuthorization();                                 // fallback policy + role/course-action policies; denials are logged
 app.UseAntiforgery();
 app.MapControllers();
+app.MapDevOnlyOpenApi();                                // /openapi/v1.json, Development only (D99)
 // anonymous, no body detail, no DB call, no CSRF
 app.MapGet("/healthz", () => Results.Text("ok")).AllowAnonymous().DisableAntiforgery();
 

@@ -16,7 +16,7 @@ namespace SecureLearn.Web.Controllers;
 
 /// <summary>
 /// Course materials of one offering. List and download need <c>ViewContent</c> (students, also completed ones, TA, Lecturer;
-/// a student only sees materials whose <c>visible_from</c> has passed). Upload and delete need <c>UploadMaterial</c> (TA,
+/// a student only sees materials that are not hidden and whose <c>visible_from</c> has passed). Upload and delete need <c>UploadMaterial</c> (TA,
 /// Lecturer) plus the coarse <c>CourseStaff</c> role gate. A Course Director, Students Admin or System Admin gets 403.
 /// </summary>
 [ApiController]
@@ -29,8 +29,8 @@ public sealed class MaterialsController(MaterialService materials, IOptions<Uplo
         (await materials.ListAsync(offeringId, query, cancellationToken)).ToActionResult(this);
 
     /// <summary>
-    /// Multipart upload: optional text fields <c>title</c> and <c>visibleFrom</c> FIRST, then exactly one file part (nothing
-    /// after it). 201 with the material; 400 for a refused file; 413 over the size limit. CSRF and the <c>upload</c> rate
+    /// Multipart upload: optional text fields <c>title</c>, <c>visibleFrom</c>, <c>week</c> (1..12) and <c>hidden</c> (true/false)
+    /// FIRST, then exactly one file part (nothing after it). 201 with the material; 400 for a refused file; 413 over the size limit. CSRF and the <c>upload</c> rate
     /// limit apply. Every refusal writes an <c>upload.rejected</c> audit row.
     /// </summary>
     [HttpPost]
@@ -50,16 +50,33 @@ public sealed class MaterialsController(MaterialService materials, IOptions<Uplo
         {
             if (!DateTimeOffset.TryParse(visibleText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
             {
-                return ApiErrors.Validation(
-                        "material.invalid", "The upload fields are not valid.",
-                        new Dictionary<string, string[]>(StringComparer.Ordinal) { ["visibleFrom"] = ["'Visible From' must be an ISO-8601 date and time."] })
-                    .ToProblem(this);
+                return InvalidField("visibleFrom", "'Visible From' must be an ISO-8601 date and time.");
             }
 
             visibleFrom = parsed;
         }
 
-        return (await materials.UploadAsync(offeringId, new UploadMaterialRequest(title, visibleFrom), upload.File, cancellationToken))
+        int? week = null;
+        if (upload.Fields.TryGetValue("week", out var weekText) && !string.IsNullOrWhiteSpace(weekText))
+        {
+            if (!int.TryParse(weekText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedWeek))
+            {
+                return InvalidField("week", "'Week' must be a whole number.");
+            }
+
+            week = parsedWeek;
+        }
+
+        var hidden = false;
+        if (upload.Fields.TryGetValue("hidden", out var hiddenText) && !string.IsNullOrWhiteSpace(hiddenText))
+        {
+            if (!bool.TryParse(hiddenText.Trim(), out hidden))
+            {
+                return InvalidField("hidden", "'Hidden' must be true or false.");
+            }
+        }
+
+        return (await materials.UploadAsync(offeringId, new UploadMaterialRequest(title, visibleFrom, week, hidden), upload.File, cancellationToken))
             .ToActionResult(this, created => StatusCode(StatusCodes.Status201Created, created));
     }
 
@@ -81,10 +98,26 @@ public sealed class MaterialsController(MaterialService materials, IOptions<Uplo
         return this.Attachment(file.Content, file.ContentType, file.FileName);
     }
 
+    /// <summary>
+    /// Hides a material from students or shows it again (<c>{ "hidden": true|false }</c>). 200 with the material. TA / Lecturer
+    /// only (<c>UploadMaterial</c>): a Course Director gets 403. Audited as <c>material.visibility_change</c>.
+    /// </summary>
+    [HttpPatch("{materialId:guid}/visibility")]
+    [Authorize(Policy = Policies.CourseStaff)]
+    [RequireCourseAction(CourseAction.UploadMaterial)]
+    public async Task<IActionResult> SetVisibility(Guid offeringId, Guid materialId, SetMaterialVisibilityRequest request, CancellationToken cancellationToken) =>
+        (await materials.SetVisibilityAsync(offeringId, materialId, request, cancellationToken)).ToActionResult(this);
+
     /// <summary>Soft delete (the stored file is kept). 204; 404 for another offering's material.</summary>
     [HttpDelete("{materialId:guid}")]
     [Authorize(Policy = Policies.CourseStaff)]
     [RequireCourseAction(CourseAction.UploadMaterial)]
     public async Task<IActionResult> Delete(Guid offeringId, Guid materialId, CancellationToken cancellationToken) =>
         (await materials.DeleteAsync(offeringId, materialId, cancellationToken)).ToActionResult(this);
+
+    private IActionResult InvalidField(string field, string message) =>
+        ApiErrors.Validation(
+                "material.invalid", "The upload fields are not valid.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal) { [field] = [message] })
+            .ToProblem(this);
 }

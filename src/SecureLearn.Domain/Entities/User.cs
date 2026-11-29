@@ -63,6 +63,10 @@ public sealed class User : IdentityUser<Guid>, IHasTimestamps, ISoftDeletable
         DepartmentId = departmentId is null ? null : Guard.NotEmpty(departmentId.Value, "user.department_invalid");
     }
 
+    /// <summary>Moves the profile to another department (used when a user becomes Course Director of it, D103). Empty id throws <c>user.department_invalid</c>.</summary>
+    public void ChangeDepartment(Guid departmentId) =>
+        DepartmentId = Guard.NotEmpty(departmentId, "user.department_invalid");
+
     /// <summary>Marks the current password as temporary: it must be changed at first login and stops working for login at <paramref name="expiresAt"/>.</summary>
     public void RequireInitialPasswordChange(DateTimeOffset expiresAt)
     {

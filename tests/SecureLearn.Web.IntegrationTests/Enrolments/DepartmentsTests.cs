@@ -87,7 +87,6 @@ public sealed class DepartmentsTests(TestDatabaseFixture database) : CourseTestB
     [DbFact]
     public async Task An_empty_database_gives_an_empty_list()
     {
-        await Database.ResetAsync(); // the base class seeded one department; remove it (roles come back below)
         await TestAccounts.SeedRolesAsync(Factory);
         using var client = (await NewUserLoggedInAsync("reader@example.edu", RoleNames.CourseDirector)).Client;
 

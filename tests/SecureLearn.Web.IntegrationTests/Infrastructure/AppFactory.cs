@@ -24,6 +24,8 @@ public class AppFactory : WebApplicationFactory<Program>
             ["DataProtection:KeysPath"] = Path.Combine(_tempDirectory, "keys"),
             // Never seed from a test host: Development turns seeding on, and the DB-less tests must not touch a database.
             ["Seeding:RunAtStartup"] = "false",
+            // The daily completion job must never run behind a test's back (tests call the completion service themselves).
+            ["Completion:RunDaily"] = "false",
         };
         if (settings is not null)
         {

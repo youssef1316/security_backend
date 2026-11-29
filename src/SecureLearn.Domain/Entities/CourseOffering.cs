@@ -4,11 +4,17 @@ using SecureLearn.Domain.Exceptions;
 
 namespace SecureLearn.Domain.Entities;
 
-/// <summary>One run of a course in an academic year and term, led by a Course Director.</summary>
+/// <summary>
+/// One run of a course in an academic year and semester, led by a Course Director. The dates come from the semester
+/// (<see cref="Semester"/>), so nobody types them; the offering is split into <see cref="WeekCount"/> weekly segments.
+/// </summary>
 public sealed class CourseOffering
 {
     public const int AcademicYearLength = 7;
     public const int TermMaxLength = 10;
+
+    /// <summary>Passing grade (percent of the course total) used when none is given.</summary>
+    public const decimal DefaultPassingGrade = 50m;
 
     public Guid Id { get; private set; }
     public Guid CourseId { get; private set; }
@@ -17,48 +23,61 @@ public sealed class CourseOffering
     /// <summary>Format <c>YYYY/YY</c>, e.g. <c>2025/26</c>.</summary>
     public string AcademicYear { get; private set; } = string.Empty;
 
+    /// <summary><c>Semester 1</c> or <c>Semester 2</c> (see <see cref="Semester"/>).</summary>
     public string Term { get; private set; } = string.Empty;
+
     public DateOnly StartDate { get; private set; }
     public DateOnly EndDate { get; private set; }
+
+    /// <summary>Number of weekly segments (always <see cref="Semester.WeekCount"/> for now; stored so it can change later).</summary>
+    public int WeekCount { get; private set; } = Semester.WeekCount;
+
+    /// <summary>Percent (0 to 100) of the course total a student needs to complete the course.</summary>
+    public decimal PassingGrade { get; private set; } = DefaultPassingGrade;
 
     private CourseOffering()
     {
     }
 
-    public static CourseOffering Create(Guid courseId, Guid courseDirectorId, string academicYear, string term,
-        DateOnly startDate, DateOnly endDate)
+    /// <summary>Dates are calculated from the academic year and the term; a term other than the two semesters is refused.</summary>
+    public static CourseOffering Create(Guid courseId, Guid courseDirectorId, string academicYear, string term)
     {
-        EnsureDates(startDate, endDate);
+        var year = EnsureAcademicYear(academicYear);
+        var (start, end) = Semester.Dates(year, term?.Trim());
         return new CourseOffering
         {
             Id = Guid.CreateVersion7(),
             CourseId = Guard.NotEmpty(courseId, "offering.course_invalid"),
             CourseDirectorId = Guard.NotEmpty(courseDirectorId, "offering.director_invalid"),
-            AcademicYear = EnsureAcademicYear(academicYear),
-            Term = Guard.Required(term, TermMaxLength, "offering.term_invalid"),
-            StartDate = startDate,
-            EndDate = endDate
+            AcademicYear = year,
+            Term = term!.Trim(),
+            StartDate = start,
+            EndDate = end,
+            WeekCount = Semester.WeekCount,
+            PassingGrade = DefaultPassingGrade
         };
     }
 
-    public void Reschedule(DateOnly startDate, DateOnly endDate)
+    /// <summary>Between 0 and 100 with at most 2 decimals (numeric(5,2)); anything else throws <c>offering.passing_grade_invalid</c>.</summary>
+    public void SetPassingGrade(decimal passingGrade)
     {
-        EnsureDates(startDate, endDate);
-        StartDate = startDate;
-        EndDate = endDate;
+        if (passingGrade is < 0 or > 100 || decimal.Round(passingGrade, 2) != passingGrade)
+        {
+            throw new DomainException("offering.passing_grade_invalid");
+        }
+
+        PassingGrade = passingGrade;
     }
+
+    /// <summary>The weekly segments: week n is a 7-day block counted from the start date (both dates inclusive).</summary>
+    public IReadOnlyList<WeekRange> Weeks() => WeeksFor(StartDate, WeekCount);
+
+    /// <summary>Same as <see cref="Weeks"/> for a start date and week count read from the database.</summary>
+    public static IReadOnlyList<WeekRange> WeeksFor(DateOnly startDate, int weekCount) =>
+        [.. Enumerable.Range(1, weekCount).Select(n => new WeekRange(n, startDate.AddDays((n - 1) * 7), startDate.AddDays((n * 7) - 1)))];
 
     public void ChangeDirector(Guid courseDirectorId) =>
         CourseDirectorId = Guard.NotEmpty(courseDirectorId, "offering.director_invalid");
-
-    /// <summary>The end date may equal the start date but never be before it.</summary>
-    private static void EnsureDates(DateOnly start, DateOnly end)
-    {
-        if (end < start)
-        {
-            throw new DomainException("offering.end_before_start");
-        }
-    }
 
     /// <summary>True for consecutive years in the form <c>YYYY/YY</c> (2025/26; not 2025/27 or 25/26).</summary>
     public static bool IsValidAcademicYear(string? value)

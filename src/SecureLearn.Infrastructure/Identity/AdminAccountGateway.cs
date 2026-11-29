@@ -20,9 +20,18 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
     // Any constant works: every "who is the last System Admin" decision takes this same transaction-scoped lock.
     private const long SystemAdminLockKey = 7_301_000_001;
 
-    public async Task<PagedResult<AdminUserDto>> ListAsync(string? search, int page, int pageSize, CancellationToken cancellationToken)
+    public Task<PagedResult<AdminUserDto>> ListAsync(string? search, int page, int pageSize, CancellationToken cancellationToken) =>
+        ListCoreAsync(db.Users.AsNoTracking(), search, page, pageSize, cancellationToken); // the soft-delete filter hides deleted accounts
+
+    public Task<PagedResult<AdminUserDto>> ListStudentAccountsAsync(string? search, int page, int pageSize, CancellationToken cancellationToken) =>
+        ListCoreAsync(db.Users.AsNoTracking().Where(IsStudentAccount(clock.UtcNow)), search, page, pageSize, cancellationToken);
+
+    public Task<bool> IsStudentAccountAsync(Guid userId, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking().Where(u => u.Id == userId).Where(IsStudentAccount(clock.UtcNow)).AnyAsync(cancellationToken);
+
+    private async Task<PagedResult<AdminUserDto>> ListCoreAsync(
+        IQueryable<User> query, string? search, int page, int pageSize, CancellationToken cancellationToken)
     {
-        var query = db.Users.AsNoTracking(); // the soft-delete filter hides deleted accounts
         if (!string.IsNullOrEmpty(search))
         {
             // User text only ever travels as a parameter. % _ and \ are escaped so "100%" is matched literally.
@@ -43,6 +52,20 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
         var roles = await RoleQueries.GetValidForUsersAsync(db, rows.Select(r => r.Id).ToList(), clock.UtcNow, cancellationToken);
         return new PagedResult<AdminUserDto>(rows.Select(r => ToDto(r, roles)).ToList(), page, pageSize, total);
     }
+
+    /// <summary>
+    /// The one definition of a "student account" (D101): holds the global Student role now AND no other role row that is
+    /// still open (<c>valid_until</c> null or in the future), whatever its scope. Everything else (staff, admins, people
+    /// with no role) is not a student account.
+    /// </summary>
+    private System.Linq.Expressions.Expression<Func<User, bool>> IsStudentAccount(DateTimeOffset now) =>
+        u => db.UserRoles.Any(ur => ur.UserId == u.Id
+                 && ur.ScopeType == ScopeType.Global
+                 && ur.ValidFrom <= now && (ur.ValidUntil == null || ur.ValidUntil > now)
+                 && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == RoleNames.Student))
+             && !db.UserRoles.Any(ur => ur.UserId == u.Id
+                 && (ur.ValidUntil == null || ur.ValidUntil > now)
+                 && !(ur.ScopeType == ScopeType.Global && db.Roles.Any(r => r.Id == ur.RoleId && r.Name == RoleNames.Student)));
 
     public async Task<AdminUserDto?> GetAsync(Guid userId, CancellationToken cancellationToken)
     {
@@ -166,6 +189,12 @@ internal sealed class AdminAccountGateway(UserManager<User> users, IPasswordHash
 
         user.UpdateProfile(fullName, universityId, departmentId);
         return Result.Ok();
+    }
+
+    public async Task SetDepartmentAsync(Guid userId, Guid departmentId, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.FirstAsync(u => u.Id == userId, cancellationToken);
+        user.ChangeDepartment(departmentId); // tracked only; the service saves once with the audit rows
     }
 
     public async Task SetActiveAsync(Guid userId, bool isActive, CancellationToken cancellationToken)

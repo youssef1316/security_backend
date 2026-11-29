@@ -225,24 +225,21 @@ public sealed class EnrolmentsTests(TestDatabaseFixture database) : EnrolmentTes
         }
     }
 
-    [DbTheory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("Active")]
-    [InlineData("WITHDRAWN")]
-    [InlineData("cancelled")]
-    [InlineData("1")]
-    [InlineData("active ")]
-    public async Task An_unknown_status_is_400_and_the_enrolment_is_untouched(string? status)
+    [DbFact]
+    public async Task An_unknown_status_is_400_and_the_enrolment_is_untouched()
     {
         var enrolmentId = await EnrolOkAsync(await NewStudentAsync("stu@example.edu"));
 
-        using var response = await PatchStatusAsync(enrolmentId, status);
+        foreach (var status in new string?[] { null, "", "Active", "WITHDRAWN", "cancelled", "1", "active " })
+        {
+            var row = $"status={(status is null ? "null" : $"\"{status}\"")}";
+            using var response = await PatchStatusAsync(enrolmentId, status);
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await BodyAsync(response)).GetProperty("errors").TryGetProperty("status", out _).ShouldBeTrue();
-        (await EnrolmentRowAsync(enrolmentId)).Status.ShouldBe(EnrolmentStatus.Active);
-        (await AuditCountAsync(AuditActions.EnrolmentUpdate)).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await BodyAsync(response)).GetProperty("errors").TryGetProperty("status", out _).ShouldBeTrue(row);
+            (await EnrolmentRowAsync(enrolmentId)).Status.ShouldBe(EnrolmentStatus.Active, row);
+            (await AuditCountAsync(AuditActions.EnrolmentUpdate)).ShouldBe(0, row);
+        }
     }
 
     [DbFact]

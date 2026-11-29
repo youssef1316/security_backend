@@ -69,21 +69,28 @@ public sealed class AssignmentTests(TestDatabaseFixture database) : ContentTestB
         (await AuditRowsAsync(AuditActions.AssignmentUpdate)).ShouldBeEmpty();
     }
 
-    [DbTheory]
-    [InlineData("", 100, "title")]
-    [InlineData("Essay", 0, "maxMark")]
-    [InlineData("Essay", -5, "maxMark")]
-    [InlineData("Essay", 1000, "maxMark")]
-    [InlineData("Essay", 10.123, "maxMark")]
-    public async Task Invalid_fields_are_400(string title, double maxMark, string field)
+    [DbFact]
+    public async Task Invalid_fields_are_400()
     {
         var (ta, _) = await NewStaffAsync("ta.one@example.edu", RoleNames.TA, OfferingId);
 
-        using var response = await ta.PostAsync($"/api/offerings/{OfferingId}/assignments", Valid(title, maxMark: (decimal)maxMark));
+        var rows = new (string Title, double MaxMark, string Field)[]
+        {
+            ("", 100, "title"),
+            ("Essay", 0, "maxMark"),
+            ("Essay", -5, "maxMark"),
+            ("Essay", 1000, "maxMark"),
+            ("Essay", 10.123, "maxMark"),
+        };
+        foreach (var (title, maxMark, field) in rows)
+        {
+            var row = $"title=\"{title}\", maxMark={maxMark.ToString(System.Globalization.CultureInfo.InvariantCulture)}, field={field}";
+            using var response = await ta.PostAsync($"/api/offerings/{OfferingId}/assignments", Valid(title, maxMark: (decimal)maxMark));
 
-        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty(field, out _).ShouldBeTrue();
-        (await QueryAsync(db => db.Assignments.CountAsync())).ShouldBe(0);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, row);
+            (await ApiClient.ReadAsync(response)).GetProperty("errors").TryGetProperty(field, out _).ShouldBeTrue(row);
+            (await QueryAsync(db => db.Assignments.CountAsync())).ShouldBe(0, row);
+        }
     }
 
     [DbFact]

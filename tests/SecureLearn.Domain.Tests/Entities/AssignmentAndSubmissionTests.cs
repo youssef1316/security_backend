@@ -46,6 +46,79 @@ public sealed class AssignmentAndSubmissionTests
         assignment.IsLate(Due.AddSeconds(1)).ShouldBeTrue();
     }
 
+    // ---- weeks, graded / ungraded and weight ----
+    [Fact]
+    public void A_new_assignment_is_ungraded_with_no_weight_and_no_week_by_default()
+    {
+        var assignment = NewAssignment();
+
+        assignment.IsGraded.ShouldBeFalse();
+        assignment.WeightPercent.ShouldBeNull();
+        assignment.WeekNumber.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_graded_assignment_keeps_its_weight_and_week()
+    {
+        var assignment = Assignment.Create(TestData.Id(), "Essay", null, Due, 100m, TestData.Id(), weekNumber: 3, isGraded: true, weightPercent: 25.5m);
+
+        assignment.IsGraded.ShouldBeTrue();
+        assignment.WeightPercent.ShouldBe(25.5m);
+        assignment.WeekNumber.ShouldBe(3);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(100.01)]
+    [InlineData(10.123)]
+    public void A_graded_assignment_needs_a_weight_above_0_and_at_most_100(double weight)
+    {
+        var ex = Should.Throw<DomainException>(() =>
+            Assignment.Create(TestData.Id(), "Essay", null, Due, 100m, TestData.Id(), isGraded: true, weightPercent: (decimal)weight));
+
+        ex.Code.ShouldBe("assignment.weight_invalid");
+    }
+
+    [Fact]
+    public void A_graded_assignment_without_a_weight_is_rejected()
+    {
+        Should.Throw<DomainException>(() => Assignment.Create(TestData.Id(), "Essay", null, Due, 100m, TestData.Id(), isGraded: true))
+            .Code.ShouldBe("assignment.weight_invalid");
+    }
+
+    [Fact]
+    public void An_ungraded_assignment_may_not_carry_a_weight()
+    {
+        Should.Throw<DomainException>(() =>
+                Assignment.Create(TestData.Id(), "Essay", null, Due, 100m, TestData.Id(), isGraded: false, weightPercent: 10m))
+            .Code.ShouldBe("assignment.weight_invalid");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(13)]
+    public void Week_must_be_1_to_12(int week)
+    {
+        Should.Throw<DomainException>(() => Assignment.Create(TestData.Id(), "Essay", null, Due, 100m, TestData.Id(), weekNumber: week))
+            .Code.ShouldBe("assignment.week_invalid");
+    }
+
+    [Fact]
+    public void Update_can_switch_grading_on_and_off()
+    {
+        var assignment = NewAssignment();
+
+        assignment.Update("Essay", null, Due, 100m, weekNumber: 12, isGraded: true, weightPercent: 40m);
+        assignment.IsGraded.ShouldBeTrue();
+        assignment.WeightPercent.ShouldBe(40m);
+
+        assignment.Update("Essay", null, Due, 100m);
+        assignment.IsGraded.ShouldBeFalse();
+        assignment.WeightPercent.ShouldBeNull();
+        assignment.WeekNumber.ShouldBeNull();
+    }
+
     private static Submission Submit(DateTimeOffset at, int attempt = 1, long size = 1024) =>
         Submission.Create(TestData.Id(), TestData.Id(), attempt, "off/key", "essay.pdf", "application/pdf", size,
             TestData.Sha, at, Due);

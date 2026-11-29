@@ -29,12 +29,33 @@ public abstract class CourseTestBase(TestDatabaseFixture database) : AdminTestBa
         DepartmentId = await SeedDepartmentAsync();
     }
 
-    /// <summary>A Course Director with a global CourseDirector role, signed in.</summary>
-    protected Task<(ApiClient Client, Guid Id)> NewDirectorAsync(string email = DirectorEmail) =>
-        NewUserLoggedInAsync(email, RoleNames.CourseDirector);
+    /// <summary>
+    /// A Course Director with a global CourseDirector role, signed in. New courses take the director's PROFILE department, so by
+    /// default the director gets the test department; pass <c>withDepartment: false</c> for a director without one.
+    /// </summary>
+    protected async Task<(ApiClient Client, Guid Id)> NewDirectorAsync(string email = DirectorEmail, bool withDepartment = true)
+    {
+        var (client, id) = await NewUserLoggedInAsync(email, RoleNames.CourseDirector);
+        if (withDepartment)
+        {
+            await SetDepartmentAsync(id, DepartmentId);
+        }
 
-    /// <summary>POST /api/courses (asserts 201) and returns the course id.</summary>
-    protected async Task<Guid> CreateCourseAsync(ApiClient client, string code = "CS101", Guid? departmentId = null)
+        return (client, id);
+    }
+
+    /// <summary>Sets the profile department of a user straight in the database.</summary>
+    protected async Task SetDepartmentAsync(Guid userId, Guid? departmentId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.SingleAsync(u => u.Id == userId);
+        user.UpdateProfile(user.FullName, user.UniversityId, departmentId);
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>POST /api/courses (asserts 201) and returns the course id. The department is the caller's profile department.</summary>
+    protected async Task<Guid> CreateCourseAsync(ApiClient client, string code = "CS101")
     {
         using var response = await client.PostAsync("/api/courses", new
         {
@@ -42,21 +63,19 @@ public abstract class CourseTestBase(TestDatabaseFixture database) : AdminTestBa
             title = "Introduction to Computing",
             credits = 15,
             description = "Basics.",
-            departmentId = departmentId ?? DepartmentId,
         });
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         return (await ApiClient.ReadAsync(response)).GetProperty("id").GetGuid();
     }
 
     /// <summary>POST /api/courses/{id}/offerings (asserts 201) and returns the offering id.</summary>
-    protected async Task<Guid> CreateOfferingAsync(ApiClient client, Guid courseId, string academicYear = "2025/26", string term = "Term 1")
+    protected async Task<Guid> CreateOfferingAsync(ApiClient client, Guid courseId, string academicYear = "2025/26", string term = "Semester 1", decimal? passingGrade = null)
     {
         using var response = await client.PostAsync($"/api/courses/{courseId}/offerings", new
         {
             academicYear,
             term,
-            startDate = "2025-09-01",
-            endDate = "2026-01-31",
+            passingGrade,
         });
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         return (await ApiClient.ReadAsync(response)).GetProperty("id").GetGuid();

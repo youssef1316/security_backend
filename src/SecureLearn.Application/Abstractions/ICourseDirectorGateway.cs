@@ -14,6 +14,9 @@ public interface ICourseDirectorGateway
     /// <summary>True when the user is active and holds a valid GLOBAL CourseDirector role right now (read from the database, not the cookie).</summary>
     Task<bool> IsActiveCourseDirectorAsync(Guid userId, CancellationToken cancellationToken);
 
+    /// <summary>The department on the user's own profile (<c>users.department_id</c>), or null when none is set. A new course takes it, never the client.</summary>
+    Task<Guid?> FindUserDepartmentAsync(Guid userId, CancellationToken cancellationToken);
+
     Task<bool> DepartmentExistsAsync(Guid departmentId, CancellationToken cancellationToken);
 
     /// <summary>The department a (not deleted) programme belongs to, or null when the programme does not exist.</summary>
@@ -31,6 +34,9 @@ public interface ICourseDirectorGateway
     Task<bool> OfferingExistsAsync(Guid courseId, string academicYear, string term, CancellationToken cancellationToken);
 
     void AddOffering(CourseOffering offering);
+
+    /// <summary>The tracked offering (to change its passing grade), or null when it does not exist or its course is deleted.</summary>
+    Task<CourseOffering?> FindOfferingForUpdateAsync(Guid offeringId, CancellationToken cancellationToken);
 
     /// <summary>Adds (or reinstates) the course-scope CourseDirector row for the offering. False when the role is not seeded. Tracked, not saved.</summary>
     Task<bool> AddOfferingDirectorRoleAsync(Guid userId, Guid offeringId, Guid assignedBy, CancellationToken cancellationToken);
